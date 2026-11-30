@@ -138,7 +138,7 @@ PreconditionerSide lor_pc_mode_side(LORPCMode mode) noexcept;
 
 // Report whether the selected configuration needs an assembled K_LOR. The
 // direct K-Jacobi and K-GAMG reference modes operate only on stiffness. The
-// The left/right one-apply Jacobi modes instead consume the selected assembled
+// left/right one-apply Jacobi modes instead consume the selected assembled
 // P and apply its diagonal inverse without starting an inner Krylov solve.
 bool lor_pc_mode_uses_lor_matrix(LORPCMode mode) noexcept;
 
