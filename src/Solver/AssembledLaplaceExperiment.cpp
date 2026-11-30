@@ -229,7 +229,8 @@ PetscErrorCode run_assembled_laplace_experiment(
     const bool uses_preconditioner_matrix =
         lor_pc_mode_uses_lor_matrix(options.lor_pc);
     const bool uses_fast_diagonalization =
-        options.lor_pc == LORPCMode::right_fgmres_fd;
+        options.lor_pc == LORPCMode::right_fgmres_fd ||
+        options.lor_pc == LORPCMode::left_gmres_fd;
     const bool uses_lor_matrix = uses_preconditioner_matrix &&
         options.preconditioner_matrix_source ==
             PreconditionerMatrixSource::lor_q1;
@@ -426,14 +427,14 @@ PetscErrorCode run_assembled_laplace_experiment(
                         j == 0 || j + 1 == shape[1];
                     PetscCheck(boundary ? id == -1 : id == expected_free_id,
                         comm, PETSC_ERR_SUP,
-                        "right_fgmres_fd requires full-boundary Dirichlet "
+                        "FD modes require full-boundary Dirichlet "
                         "elimination and x-fast free IDs");
                     if (!boundary)
                         ++expected_free_id;
                 }
             PetscCheck(expected_free_id == ID_map.num_free_dofs(), comm,
                 PETSC_ERR_SUP,
-                "right_fgmres_fd free-ID count is incompatible with a "
+                "FD free-ID count is incompatible with a "
                 "tensor-product interior");
             std::array<double, 2> lengths{};
             try
@@ -452,7 +453,7 @@ PetscErrorCode run_assembled_laplace_experiment(
         }
         else
             SETERRQ(comm, PETSC_ERR_SUP,
-                "right_fgmres_fd supports only 2D");
+                "FD modes support only 2D");
     }
     PetscLogDouble preconditioner_construction_time = 0.0;
     if (uses_preconditioner_matrix)
@@ -501,7 +502,8 @@ PetscErrorCode run_assembled_laplace_experiment(
                 &original_solve));
         if (uses_fast_diagonalization)
             PetscCall(solve_with_fast_diagonalization(
-                high_stiffness.matrix, high_load.vector, fd_options,
+                high_stiffness.matrix, high_load.vector, options.lor_pc,
+                fd_options,
                 options.tolerances, &preconditioned_solve));
         else
             PetscCall(solve_with_lor(high_stiffness.matrix,
@@ -1166,7 +1168,8 @@ PetscErrorCode run_assembled_laplace_experiment(
                     static_cast<double>(
                         results.preconditioner_setup_time_lor_K),
                     static_cast<double>(results.inner_solve_time_lor_K)));
-            else if (options.lor_pc == LORPCMode::right_fgmres_fd)
+            else if (options.lor_pc == LORPCMode::right_fgmres_fd ||
+                     options.lor_pc == LORPCMode::left_gmres_fd)
                 PetscCall(PetscPrintf(comm,
                     "  FD inverse: setup_calls=%" PetscInt_FMT
                     ", applications=%" PetscInt_FMT

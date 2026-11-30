@@ -138,8 +138,8 @@ case "$lor_pc" in
     scheme_settings="outer_rtol=$outer_rtol,outer_atol=$outer_atol,outer_dtol=$outer_dtol,outer_max_it=$outer_max_it,amg_only_on_P"
     setting_tag="amg_only"
     ;;
-  right_fgmres_fd)
-    preconditioner_side="right"
+  right_fgmres_fd|left_gmres_fd)
+    [[ "$lor_pc" == left_* ]] && preconditioner_side="left" || preconditioner_side="right"
     outer_rtol=${outer_rtol:-${OUTER_RTOL:-1.0e-10}}
     outer_atol=${outer_atol:-${OUTER_ATOL:-1.0e-10}}
     outer_dtol=${outer_dtol:-${OUTER_DTOL:-1.0e4}}
@@ -179,15 +179,15 @@ case "$lor_pc" in
     exit 2
     ;;
 esac
-if [[ "$lor_pc" == right_fgmres_fd ]]; then
+if [[ "$lor_pc" == right_fgmres_fd || "$lor_pc" == left_gmres_fd ]]; then
   [[ "$preconditioner_matrix_source" == derivative_greville_mass ]] || {
-    echo "right_fgmres_fd requires preconditioner_matrix_source=derivative_greville_mass" >&2; exit 2;
+    echo "$lor_pc requires preconditioner_matrix_source=derivative_greville_mass" >&2; exit 2;
   }
   [[ "$compute_solution" == true ]] || {
-    echo "right_fgmres_fd requires compute_solution=true" >&2; exit 2;
+    echo "$lor_pc requires compute_solution=true" >&2; exit 2;
   }
   [[ "$compute_condition_number" == false ]] || {
-    echo "right_fgmres_fd does not assemble 2D P for SVD diagnostics" >&2; exit 2;
+    echo "$lor_pc does not assemble 2D P for SVD diagnostics" >&2; exit 2;
   }
 fi
 if [[ "$compute_condition_number" == "true" && "$lor_pc" == *_k_gamg ]]; then

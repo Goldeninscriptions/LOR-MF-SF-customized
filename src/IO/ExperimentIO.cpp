@@ -227,7 +227,8 @@ ExperimentOptions read_experiment_options(const int dimension)
     const bool uses_amg_only =
         options.lor_pc == LORPCMode::right_fgmres_amg ||
         options.lor_pc == LORPCMode::left_gmres_amg;
-    const bool uses_fd = options.lor_pc == LORPCMode::right_fgmres_fd;
+    const bool uses_fd = options.lor_pc == LORPCMode::right_fgmres_fd ||
+        options.lor_pc == LORPCMode::left_gmres_fd;
     options.preconditioner_side = lor_pc_mode_side(options.lor_pc);
     if (side_set && parse_preconditioner_side(side) !=
         options.preconditioner_side)
@@ -271,18 +272,18 @@ ExperimentOptions read_experiment_options(const int dimension)
     if (uses_fd && options.preconditioner_matrix_source !=
             PreconditionerMatrixSource::derivative_greville_mass)
         throw std::invalid_argument(
-            "right_fgmres_fd requires -preconditioner_matrix_source "
+            "FD modes require -preconditioner_matrix_source "
             "derivative_greville_mass");
     if (uses_fd && !options.compute_solution)
         throw std::invalid_argument(
-            "right_fgmres_fd requires -compute_solution true");
+            "FD modes require -compute_solution true");
     if (uses_fd && options.compute_condition_number)
         throw std::invalid_argument(
-            "right_fgmres_fd does not assemble 2D P for SVD diagnostics");
+            "FD modes do not assemble 2D P for SVD diagnostics");
     if (uses_fd && options.compute_spectral_condition_number &&
         options.spectral_condition_target != SpectralConditionTarget::stiffness)
         throw std::invalid_argument(
-            "right_fgmres_fd supports only spectral target k because its "
+            "FD modes support only spectral target k because their "
             "production path does not assemble 2D P");
     if (options.preconditioner_matrix_source ==
             PreconditionerMatrixSource::truncated_cholesky_tensor &&
@@ -786,7 +787,8 @@ void write_experiment_results(const std::string &filename,
           results.lor_pc == LORPCMode::right_fgmres_fd) ?
             "fgmres" : "gmres");
     const char *inverse_application = "direct_K_pc";
-    if (results.lor_pc == LORPCMode::right_fgmres_fd)
+    if (results.lor_pc == LORPCMode::right_fgmres_fd ||
+        results.lor_pc == LORPCMode::left_gmres_fd)
         inverse_application = "fd";
     else if (results.lor_pc == LORPCMode::left_cg_lu ||
              results.lor_pc == LORPCMode::right_gmres_lu)
@@ -1026,7 +1028,8 @@ void write_experiment_results(const std::string &filename,
                    << "fixed_jacobi_time_seconds(" << solve_label
                    << ") = " << results.inner_solve_time_lor_K << '\n';
         }
-        else if (results.lor_pc == LORPCMode::right_fgmres_fd)
+        else if (results.lor_pc == LORPCMode::right_fgmres_fd ||
+                 results.lor_pc == LORPCMode::left_gmres_fd)
         {
             const double average = results.fd_apply_calls > 0 ?
                 results.fd_apply_total_seconds /

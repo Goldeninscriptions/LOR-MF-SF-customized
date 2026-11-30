@@ -25,6 +25,7 @@ enum class LORPCMode
     right_fgmres_amg,
     right_fgmres_jacobi,
     right_fgmres_fd,
+    left_gmres_fd,
     left_gmres_amg,
     left_gmres_jacobi,
     left_gmres_k_jacobi,
@@ -195,9 +196,11 @@ PetscErrorCode solve_with_lor(Mat stiffness, Mat lor_stiffness, Vec load,
     const FixedAMGCycleParameters &fixed_amg_cycles,
     LinearSolveResult *result);
 
-// Distributed right-FGMRES using a PCSHELL that applies the exact FD inverse of
-// the derivative-space Greville five-matrix P without assembling global P.
+// Distributed GMRES using a PCSHELL that applies the exact FD inverse of the
+// derivative-space Greville five-matrix P without assembling global P. Mode
+// selects left GMRES or right FGMRES.
 PetscErrorCode solve_with_fast_diagonalization(Mat stiffness, Vec load,
+    LORPCMode mode,
     const FastDiagonalizationOptions2D &fd_options,
     const SolverTolerances &tolerances, LinearSolveResult *result);
 

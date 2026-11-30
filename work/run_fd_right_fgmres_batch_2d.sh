@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sequential 2D Right FGMRES + distributed Fast Diagonalization sweep.
+# Sequential 2D GMRES + distributed Fast Diagonalization sweep.  The public
+# right/left entry points select the stable solver mode through FD_LOR_PC.
 # The default plan contains all 45 (p,n) pairs and defaults to a dry run.
 set -uo pipefail
 
@@ -7,6 +8,23 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 project_dir=$(cd "$script_dir/.." && pwd)
 runner="$script_dir/run_case.sh"
 geometry="$script_dir/input/square_2d.txt"
+lor_pc=${FD_LOR_PC:-right_fgmres_fd}
+case "$lor_pc" in
+  right_fgmres_fd)
+    preconditioner_side=right
+    default_run_id=fd-right-fgmres-p3-p7-n4-n1024
+    default_lock=.fd_right_fgmres_batch.lock
+    ;;
+  left_gmres_fd)
+    preconditioner_side=left
+    default_run_id=fd-left-gmres-p3-p7-n4-n1024
+    default_lock=.fd_left_gmres_batch.lock
+    ;;
+  *)
+    echo "error: FD_LOR_PC must be right_fgmres_fd or left_gmres_fd" >&2
+    exit 2
+    ;;
+esac
 
 all_degrees=(3 4 5 6 7)
 all_sizes=(4 8 16 32 64 128 256 512 1024)
@@ -15,7 +33,7 @@ selected_sizes=("${all_sizes[@]}")
 
 dry_run=${BATCH_DRY_RUN:-1}
 resume=${RESUME:-1}
-run_id=${RUN_ID:-fd-right-fgmres-p3-p7-n4-n1024}
+run_id=${RUN_ID:-$default_run_id}
 run_root=${RUN_DIR:-$script_dir/results/fast_diagonalization_2d/$run_id}
 timeout_sec=${TIMEOUT_SEC:-0}
 outer_rtol=${OUTER_RTOL:-1e-8}
@@ -25,8 +43,8 @@ outer_max_it=${OUTER_MAX_IT:-10000}
 allow_oversubscribe=${ALLOW_OVERSUBSCRIBE:-0}
 
 usage() {
-  cat <<'EOF'
-Usage: ./work/run_fd_right_fgmres_batch_2d.sh [options]
+  cat <<EOF
+Usage: ${FD_PUBLIC_SCRIPT:-./work/run_fd_right_fgmres_batch_2d.sh} [options]
 
 Options:
   --p LIST          Degrees to run, e.g. "3 5 7" or "3,5,7".
@@ -158,7 +176,7 @@ solver_fingerprint=$(
       sha256sum "$runner" "${BASH_SOURCE[0]}" "$driver"; } |
     sha256sum | awk '{print substr($1,1,16)}'
 )
-config="geometry=$geometry;mode=right_fgmres_fd;source=derivative_greville_mass;outer=$outer_rtol,$outer_atol,$outer_dtol,$outer_max_it;threads=$OMP_NUM_THREADS,$OPENBLAS_NUM_THREADS,$MKL_NUM_THREADS,$BLIS_NUM_THREADS,$MKL_DYNAMIC;mpi=$mpi_launcher;solver=$solver_fingerprint"
+config="geometry=$geometry;mode=$lor_pc;side=$preconditioner_side;source=derivative_greville_mass;outer=$outer_rtol,$outer_atol,$outer_dtol,$outer_max_it;threads=$OMP_NUM_THREADS,$OPENBLAS_NUM_THREADS,$MKL_NUM_THREADS,$BLIS_NUM_THREADS,$MKL_DYNAMIC;mpi=$mpi_launcher;solver=$solver_fingerprint"
 config_hash=$(hash_text "$config")
 
 manifest_header='case_id\tselected\tp\tn\tEx\tEy\trequested_mpi_ranks\trefinement\tgeometry\tlor_pc\tmatrix_source\touter_rtol\touter_atol\touter_dtol\touter_max_it\tOMP_NUM_THREADS\tOPENBLAS_NUM_THREADS\tMKL_NUM_THREADS\tBLIS_NUM_THREADS\tMKL_DYNAMIC\tMPIEXEC\tCPU_affinity\tavailable_CPUs\tconfig_hash\tresult_file\tconsole_file\tcommand'
@@ -176,7 +194,7 @@ value_or_na() {
 is_complete() {
   local file=$1 expected_ranks=$2
   [[ -s "$file" ]] &&
-    grep -qx 'lor_pc = right_fgmres_fd' "$file" &&
+    grep -qx "lor_pc = $lor_pc" "$file" &&
     grep -qx 'preconditioner_matrix_source = derivative_greville_mass' "$file" &&
     grep -qx 'compute_solution = true' "$file" &&
     grep -qx 'compute_unpreconditioned_solution = false' "$file" &&
@@ -205,7 +223,7 @@ append_summary() {
   fd_apply_avg=$(value_or_na "$input" fd_apply_average_seconds)
   fd_apply_total=$(value_or_na "$input" fd_apply_total_seconds)
   fd_apply_calls=$(value_or_na "$input" fd_apply_calls)
-  outer_setup=$(value_or_na "$input" 'setup_time_seconds(right_fgmres_fd)')
+  outer_setup=$(value_or_na "$input" "setup_time_seconds($lor_pc)")
   outer_solve=$(value_or_na "$input" time_outer_solve_s)
   case_total=$(value_or_na "$input" time_case_total_s)
   iterations=$(value_or_na "$input" outer_iterations)
@@ -237,10 +255,10 @@ for p in "${all_degrees[@]}"; do
     case_id="fd_p${p}_n${n}_r${ranks}_${config_hash}"
     result_file="$case_dir/$case_id.result.log"
     console_file="$console_dir/$case_id.console.log"
-    command_text="PRECONDITIONER_MATRIX_SOURCE=derivative_greville_mass COMPUTE_UNPRECONDITIONED_SOLUTION=false COMPUTE_CONDITION_NUMBER=false COMPUTE_SPECTRAL_CONDITION_NUMBER=false OUTER_RTOL=$outer_rtol OUTER_ATOL=$outer_atol ./work/run_case.sh $ranks work/input/square_2d.txt k_refine $p $n,$n greville right_fgmres_fd $result_file"
+    command_text="PRECONDITIONER_MATRIX_SOURCE=derivative_greville_mass COMPUTE_UNPRECONDITIONED_SOLUTION=false COMPUTE_CONDITION_NUMBER=false COMPUTE_SPECTRAL_CONDITION_NUMBER=false OUTER_RTOL=$outer_rtol OUTER_ATOL=$outer_atol ./work/run_case.sh $ranks work/input/square_2d.txt k_refine $p $n,$n greville $lor_pc $result_file"
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$case_id" "$selected" "$p" "$n" "$n" "$n" "$ranks" k_refine \
-      "$geometry" right_fgmres_fd derivative_greville_mass "$outer_rtol" \
+      "$geometry" "$lor_pc" derivative_greville_mass "$outer_rtol" \
       "$outer_atol" "$outer_dtol" "$outer_max_it" "$OMP_NUM_THREADS" \
       "$OPENBLAS_NUM_THREADS" "$MKL_NUM_THREADS" "$BLIS_NUM_THREADS" \
       "$MKL_DYNAMIC" "$mpi_launcher" "$cpu_affinity" "$available_cpus" \
@@ -248,15 +266,15 @@ for p in "${all_degrees[@]}"; do
   done
 done
 
-echo "FD batch plan: 45 total combinations; selected p=(${selected_degrees[*]}) n=(${selected_sizes[*]})"
+echo "FD batch plan: mode=$lor_pc side=$preconditioner_side; 45 total combinations; selected p=(${selected_degrees[*]}) n=(${selected_sizes[*]})"
 echo "MPI launcher=$mpi_launcher, CPU affinity=$cpu_affinity, available CPUs=$available_cpus"
 echo "Threads: OMP=$OMP_NUM_THREADS OPENBLAS=$OPENBLAS_NUM_THREADS MKL=$MKL_NUM_THREADS BLIS=$BLIS_NUM_THREADS MKL_DYNAMIC=$MKL_DYNAMIC"
 echo "Manifest: $manifest"
 
 if (( dry_run == 0 )); then
-  lock_file=${BATCH_LOCK_FILE:-$script_dir/.fd_right_fgmres_batch.lock}
+  lock_file=${BATCH_LOCK_FILE:-$script_dir/$default_lock}
   exec 9>"$lock_file"
-  flock -n 9 || die "another Right FGMRES + FD batch is running"
+  flock -n 9 || die "another $lor_pc batch is running"
 fi
 
 selected_total=$(( ${#selected_degrees[@]} * ${#selected_sizes[@]} ))
@@ -311,7 +329,7 @@ for p in "${all_degrees[@]}"; do
       OUTER_DTOL="$outer_dtol" OUTER_MAX_IT="$outer_max_it"
     )
     command=(env "${env_args[@]}" "$runner" "$ranks" "$geometry" \
-      k_refine "$p" "$n,$n" greville right_fgmres_fd "$result_tmp")
+      k_refine "$p" "$n,$n" greville "$lor_pc" "$result_tmp")
     printf '[command]' > "$console_tmp"
     printf ' %q' "${command[@]}" >> "$console_tmp"
     printf '\n[environment] OMP_NUM_THREADS=%q OPENBLAS_NUM_THREADS=%q MKL_NUM_THREADS=%q BLIS_NUM_THREADS=%q MKL_DYNAMIC=%q MPIEXEC=%q CPU_affinity=%q\n' \

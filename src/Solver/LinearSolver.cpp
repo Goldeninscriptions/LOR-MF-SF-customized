@@ -301,7 +301,8 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
     // The unpreconditioned comparison reuses the mode's outer tolerances but
     // must not attempt FD setup or require FD options.
     const bool use_fd = apply_preconditioner &&
-        mode == LORPCMode::right_fgmres_fd;
+        (mode == LORPCMode::right_fgmres_fd ||
+         mode == LORPCMode::left_gmres_fd);
     const bool use_fixed_jacobi =
         mode == LORPCMode::left_gmres_fixed_jacobi;
     const bool use_k_jacobi =
@@ -314,7 +315,8 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
     const bool use_fgmres = apply_preconditioner &&
         (mode == LORPCMode::right_fgmres_cg ||
          mode == LORPCMode::right_fgmres_amg ||
-         mode == LORPCMode::right_fgmres_jacobi || use_fd);
+         mode == LORPCMode::right_fgmres_jacobi ||
+         mode == LORPCMode::right_fgmres_fd);
     const bool use_gmres = mode != LORPCMode::left_cg_lu;
     const PreconditionerSide side = lor_pc_mode_side(mode);
     PetscCheck(fixed_jacobi.steps > 0, comm, PETSC_ERR_ARG_OUTOFRANGE,
@@ -329,7 +331,7 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
         has_lor, comm, PETSC_ERR_ARG_NULL,
         "Selected LOR preconditioner requires an assembled K_LOR matrix");
     PetscCheck(!use_fd || fd_options != nullptr, comm, PETSC_ERR_ARG_NULL,
-        "right_fgmres_fd requires fast-diagonalization setup options");
+        "FD modes require fast-diagonalization setup options");
 
     // Use FGMRES for the selected right-preconditioned comparison modes. The
     // legacy fixed-map modes and unpreconditioned baseline retain GMRES.
@@ -735,6 +737,8 @@ LORPCMode parse_lor_pc_mode(const std::string &name)
         return LORPCMode::right_fgmres_jacobi;
     if (name == "right_fgmres_fd")
         return LORPCMode::right_fgmres_fd;
+    if (name == "left_gmres_fd")
+        return LORPCMode::left_gmres_fd;
     if (name == "left_gmres_amg")
         return LORPCMode::left_gmres_amg;
     if (name == "left_gmres_jacobi")
@@ -750,7 +754,8 @@ LORPCMode parse_lor_pc_mode(const std::string &name)
     throw std::invalid_argument(
         "lor_pc must be left_cg_lu, right_gmres_lu, left_gmres_cg, "
         "right_gmres_cg, right_fgmres_cg, right_fgmres_amg, "
-        "right_fgmres_jacobi, right_fgmres_fd, left_gmres_amg, "
+        "right_fgmres_jacobi, right_fgmres_fd, left_gmres_fd, "
+        "left_gmres_amg, "
         "left_gmres_jacobi, "
         "left_gmres_k_jacobi, "
         "left_gmres_k_gamg, right_gmres_k_gamg, or "
@@ -778,6 +783,8 @@ const char *lor_pc_mode_name(const LORPCMode mode) noexcept
             return "right_fgmres_jacobi";
         case LORPCMode::right_fgmres_fd:
             return "right_fgmres_fd";
+        case LORPCMode::left_gmres_fd:
+            return "left_gmres_fd";
         case LORPCMode::left_gmres_amg:
             return "left_gmres_amg";
         case LORPCMode::left_gmres_jacobi:
@@ -814,7 +821,8 @@ bool lor_pc_mode_uses_lor_matrix(const LORPCMode mode) noexcept
     return mode != LORPCMode::left_gmres_k_jacobi &&
         mode != LORPCMode::left_gmres_k_gamg &&
         mode != LORPCMode::right_gmres_k_gamg &&
-        mode != LORPCMode::right_fgmres_fd;
+        mode != LORPCMode::right_fgmres_fd &&
+        mode != LORPCMode::left_gmres_fd;
 }
 
 // Translate the user-facing low-order solver choice into a typed mode.
@@ -874,12 +882,18 @@ PetscErrorCode solve_with_lor(Mat stiffness, Mat lor_stiffness, Vec load,
 }
 
 PetscErrorCode solve_with_fast_diagonalization(Mat stiffness, Vec load,
+    const LORPCMode mode,
     const FastDiagonalizationOptions2D &fd_options,
     const SolverTolerances &tolerances, LinearSolveResult *result)
 {
+    const MPI_Comm comm = PetscObjectComm(
+        reinterpret_cast<PetscObject>(stiffness));
+    PetscCheck(mode == LORPCMode::right_fgmres_fd ||
+        mode == LORPCMode::left_gmres_fd, comm, PETSC_ERR_ARG_WRONG,
+        "Fast diagonalization requires left_gmres_fd or right_fgmres_fd");
     const FixedJacobiParameters unused_fixed_jacobi;
     const FixedAMGCycleParameters unused_fixed_amg_cycles;
-    return solve(stiffness, nullptr, load, LORPCMode::right_fgmres_fd, true,
+    return solve(stiffness, nullptr, load, mode, true,
         InnerPCMode::jacobi, tolerances, unused_fixed_jacobi,
         unused_fixed_amg_cycles, &fd_options, result);
 }

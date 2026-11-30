@@ -39,6 +39,31 @@ for np in 1 2 4; do
     'BEGIN {exit !(x > 0.0)}'
 done
 
+# Left-preconditioned ordinary GMRES reuses the identical FD inverse and must
+# retain physical-residual accuracy while reporting the distinct side/method.
+left_output="$test_dir/fd-solver-left-np2.log"
+"$mpiexec" -n 2 "$driver" \
+  -geometry "$project_dir/work/input/square_2d.txt" \
+  -refinement k_refine -p 3 -n 8,12 -lor_points greville \
+  -lor_pc left_gmres_fd -preconditioner_side left \
+  -preconditioner_matrix_source derivative_greville_mass \
+  -compute_solution true -compute_unpreconditioned_solution false \
+  -compute_l2_error true -compute_condition_number false \
+  -compute_spectral_condition_number false \
+  -outer_rtol 1e-10 -outer_atol 1e-10 -outer_max_it 10000 \
+  -output "$left_output"
+[[ "$(value "$left_output" lor_pc)" == left_gmres_fd ]]
+[[ "$(value "$left_output" preconditioner_side)" == left ]]
+[[ "$(value "$left_output" outer_ksp_type)" == gmres ]]
+[[ "$(value "$left_output" inverse_application_mode)" == fd ]]
+[[ "$(value "$left_output" fd_setup_calls)" == 1 ]]
+[[ "$(value "$left_output" fd_eigensolve_calls)" == 2 ]]
+[[ "$(value "$left_output" fd_apply_calls)" == \
+    "$(value "$left_output" pc_applications)" ]]
+(( $(value "$left_output" ksp_reason) > 0 ))
+awk -v x="$(value "$left_output" relative_true_residual)" \
+  'BEGIN {exit !(x < 1.0e-8)}'
+
 # Same operator/accuracy gate with the existing direct K-GAMG baseline. This
 # intentionally compares true residuals, not iteration-count equality.
 baseline="$test_dir/k-gamg.log"
