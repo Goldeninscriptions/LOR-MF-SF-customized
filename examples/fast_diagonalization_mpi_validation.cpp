@@ -1,4 +1,5 @@
 #include "Assembly/DerivativeGrevilleStiffness.hpp"
+#include "Assembly/GrevilleMassPreconditioner.hpp"
 #include "Solver/FastDiagonalizationPC.hpp"
 
 #include <petscsys.h>
@@ -85,7 +86,8 @@ PetscErrorCode run()
 
     lor::FastDiagonalizationOptions2D options;
     options.degree = degree;
-    options.knots = {knots_x, knots_y};
+    options.knots[0] = knots_x;
+    options.knots[1] = knots_y;
     options.length_x = lx;
     options.length_y = ly;
     lor::FastDiagonalizationContext2D distributed;

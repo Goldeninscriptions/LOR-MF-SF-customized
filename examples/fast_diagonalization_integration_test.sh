@@ -46,7 +46,7 @@ baseline="$test_dir/k-gamg.log"
   -geometry "$project_dir/work/input/square_2d.txt" \
   -refinement k_refine -p 3 -n 8,12 -lor_points greville \
   -lor_pc right_gmres_k_gamg -preconditioner_side right \
-  -preconditioner_matrix_source derivative_greville_mass \
+  -preconditioner_matrix_source lor_q1 \
   -compute_solution true -compute_unpreconditioned_solution false \
   -compute_l2_error true -compute_condition_number false \
   -compute_spectral_condition_number false \

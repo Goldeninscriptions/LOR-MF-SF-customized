@@ -29,6 +29,21 @@ find_library(PETSC_LIB
   HINTS "${_petsc_arch_dir}/lib"
   NO_DEFAULT_PATH)
 
+# PETSc's public BLAS/LAPACK wrapper macros still emit direct Fortran symbols
+# (for example dsygv_). Consumers that call those wrappers must therefore link
+# PETSc's configured BLAS/LAPACK libraries explicitly; relying on an indirect
+# DSO dependency of libpetsc is rejected by linkers using --as-needed.
+find_library(PETSC_LAPACK_LIB
+  NAMES flapack lapack openblas
+  HINTS "${_petsc_arch_dir}/lib")
+find_library(PETSC_BLAS_LIB
+  NAMES fblas blas openblas
+  HINTS "${_petsc_arch_dir}/lib")
+find_library(PETSC_GFORTRAN_LIB NAMES gfortran
+  HINTS "${LOR_OPENMP_ROOT}" "/usr/lib/gcc/x86_64-linux-gnu/13")
+find_library(PETSC_QUADMATH_LIB NAMES quadmath
+  HINTS "${LOR_OPENMP_ROOT}" "/usr/lib/gcc/x86_64-linux-gnu/13")
+
 set(PETSC_INC "${PETSC_BASE_INCLUDE_DIR}")
 if(PETSC_ARCH_INCLUDE_DIR)
   list(APPEND PETSC_INC "${PETSC_ARCH_INCLUDE_DIR}")
@@ -37,14 +52,18 @@ list(REMOVE_DUPLICATES PETSC_INC)
 
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(PETSc
-  REQUIRED_VARS PETSC_DIR PETSC_BASE_INCLUDE_DIR PETSC_ARCH_INCLUDE_DIR PETSC_LIB)
+  REQUIRED_VARS PETSC_DIR PETSC_BASE_INCLUDE_DIR PETSC_ARCH_INCLUDE_DIR
+                PETSC_LIB PETSC_LAPACK_LIB PETSC_BLAS_LIB
+                PETSC_GFORTRAN_LIB PETSC_QUADMATH_LIB)
 
 if(PETSc_FOUND AND NOT TARGET LOR::PETSc)
   add_library(LOR::PETSc UNKNOWN IMPORTED)
   set_target_properties(LOR::PETSc PROPERTIES
     IMPORTED_LOCATION "${PETSC_LIB}"
-    INTERFACE_INCLUDE_DIRECTORIES "${PETSC_INC}")
+    INTERFACE_INCLUDE_DIRECTORIES "${PETSC_INC}"
+    INTERFACE_LINK_LIBRARIES
+      "${PETSC_LAPACK_LIB};${PETSC_BLAS_LIB};${PETSC_GFORTRAN_LIB};${PETSC_QUADMATH_LIB}")
 endif()
 
-mark_as_advanced(PETSC_BASE_INCLUDE_DIR PETSC_ARCH_INCLUDE_DIR PETSC_LIB)
-
+mark_as_advanced(PETSC_BASE_INCLUDE_DIR PETSC_ARCH_INCLUDE_DIR PETSC_LIB
+  PETSC_LAPACK_LIB PETSC_BLAS_LIB PETSC_GFORTRAN_LIB PETSC_QUADMATH_LIB)
