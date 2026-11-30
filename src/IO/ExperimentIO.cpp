@@ -1130,7 +1130,11 @@ void write_experiment_results(const std::string &filename,
                    << "fd_slab_to_PETSc_time = "
                    << results.fd_slab_to_petsc_seconds << '\n'
                    << "fd_memory_bytes_per_rank_max = "
-                   << results.fd_estimated_memory_bytes << '\n';
+                   << results.fd_estimated_memory_bytes << '\n'
+                   << "peak_rss_bytes_per_rank_max = "
+                   << results.peak_rss_bytes_per_rank_max << '\n'
+                   << "peak_rss_bytes_rank_sum_upper_bound = "
+                   << results.peak_rss_bytes_rank_sum_upper_bound << '\n';
         }
     }
     if (results.computed_l2_error)

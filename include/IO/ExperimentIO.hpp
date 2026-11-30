@@ -247,6 +247,10 @@ struct ExperimentResults
     PetscLogDouble fd_diagonal_scale_seconds = 0.0;
     PetscLogDouble fd_slab_to_petsc_seconds = 0.0;
     PetscLogDouble fd_estimated_memory_bytes = 0.0;
+    // OS high-water RSS.  The rank sum is a conservative job-level upper
+    // bound because individual ranks need not reach their peaks concurrently.
+    PetscLogDouble peak_rss_bytes_per_rank_max = 0.0;
+    PetscLogDouble peak_rss_bytes_rank_sum_upper_bound = 0.0;
     PetscInt fd_blas_threads_min = -1;
     PetscInt fd_blas_threads_max = -1;
     PetscReal fd_x_eigen_residual = 0.0;

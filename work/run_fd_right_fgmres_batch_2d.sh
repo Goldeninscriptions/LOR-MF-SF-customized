@@ -194,7 +194,7 @@ config="geometry=$geometry;mode=$lor_pc;side=$preconditioner_side;source=$matrix
 config_hash=$(hash_text "$config")
 
 manifest_header='case_id\tselected\tp\tn\tEx\tEy\trequested_mpi_ranks\trefinement\tgeometry\tlor_pc\tmatrix_source\touter_rtol\touter_atol\touter_dtol\touter_max_it\tOMP_NUM_THREADS\tOPENBLAS_NUM_THREADS\tMKL_NUM_THREADS\tBLIS_NUM_THREADS\tMKL_DYNAMIC\tMPIEXEC\tCPU_affinity\tavailable_CPUs\tconfig_hash\tresult_file\tconsole_file\tcommand'
-summary_header='case_id\tp\tn\tEx\tEy\trequested_mpi_ranks\tMPI_ranks\tstatus\treturn_code\tOMP_NUM_THREADS\tOPENBLAS_NUM_THREADS\tMKL_NUM_THREADS\tBLIS_NUM_THREADS\tMKL_DYNAMIC\tFD_BLAS_threads_min\tFD_BLAS_threads_max\tMPIEXEC\tCPU_affinity\tFD_setup_s\tFD_apply_average_s\tFD_apply_total_s\tFD_apply_calls\touter_setup_s\touter_solve_s\touter_total_s\tcase_total_s\touter_iterations\trelative_true_residual\tL2_error\tPETSc_convergence_reason\twall_s\tconfig_hash\tresult_file\tconsole_file\treason'
+summary_header='case_id\tp\tn\tEx\tEy\trequested_mpi_ranks\tMPI_ranks\tstatus\treturn_code\tOMP_NUM_THREADS\tOPENBLAS_NUM_THREADS\tMKL_NUM_THREADS\tBLIS_NUM_THREADS\tMKL_DYNAMIC\tFD_BLAS_threads_min\tFD_BLAS_threads_max\tMPIEXEC\tCPU_affinity\tFD_setup_s\tFD_apply_average_s\tFD_apply_total_s\tFD_apply_calls\tFD_estimated_memory_bytes_per_rank_max\tpeak_RSS_bytes_per_rank_max\tpeak_RSS_bytes_rank_sum_upper_bound\touter_setup_s\touter_solve_s\touter_total_s\tcase_total_s\touter_iterations\trelative_true_residual\tL2_error\tPETSc_convergence_reason\twall_s\tconfig_hash\tresult_file\tconsole_file\treason'
 printf '%b\n' "$manifest_header" > "$manifest"
 printf '%b\n' "$summary_header" > "$summary"
 printf 'case_id\tp\tn\trequested_mpi_ranks\tstatus\treturn_code\treason\tresult_file\tconsole_file\n' > "$failures"
@@ -217,6 +217,8 @@ is_complete() {
     grep -qx "mpi_ranks = $expected_ranks" "$file" &&
     grep -qx 'fd_setup_calls = 1' "$file" &&
     grep -Eq '^fd_apply_calls = [1-9][0-9]*$' "$file" &&
+    grep -Eq '^peak_rss_bytes_per_rank_max = [0-9.eE+-]+$' "$file" &&
+    grep -Eq '^peak_rss_bytes_rank_sum_upper_bound = [0-9.eE+-]+$' "$file" &&
     grep -Eq '^ksp_reason = [1-9][0-9]*$' "$file" &&
     grep -q '^relative_true_residual = ' "$file" &&
     grep -q '^l2_error = ' "$file" &&
@@ -229,6 +231,7 @@ append_summary() {
   [[ -s "$input" ]] || input=/dev/null
   local actual_ranks fd_threads_min fd_threads_max fd_setup fd_apply_avg
   local fd_apply_total fd_apply_calls outer_setup outer_solve outer_total
+  local fd_memory peak_rss_rank peak_rss_sum
   local case_total iterations residual l2 ksp_reason
   actual_ranks=$(value_or_na "$input" mpi_ranks)
   fd_threads_min=$(value_or_na "$input" fd_blas_threads_per_rank_min)
@@ -237,6 +240,9 @@ append_summary() {
   fd_apply_avg=$(value_or_na "$input" fd_apply_average_seconds)
   fd_apply_total=$(value_or_na "$input" fd_apply_total_seconds)
   fd_apply_calls=$(value_or_na "$input" fd_apply_calls)
+  fd_memory=$(value_or_na "$input" fd_memory_bytes_per_rank_max)
+  peak_rss_rank=$(value_or_na "$input" peak_rss_bytes_per_rank_max)
+  peak_rss_sum=$(value_or_na "$input" peak_rss_bytes_rank_sum_upper_bound)
   outer_setup=$(value_or_na "$input" "setup_time_seconds($lor_pc)")
   outer_solve=$(value_or_na "$input" time_outer_solve_s)
   case_total=$(value_or_na "$input" time_case_total_s)
@@ -249,15 +255,16 @@ append_summary() {
     outer_total=$(awk -v a="$outer_setup" -v b="$outer_solve" \
       'BEGIN {printf "%.16e",a+b}')
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$case_id" "$p" "$n" "$n" "$n" "$requested_ranks" "$actual_ranks" \
     "$status" "$return_code" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" \
     "$MKL_NUM_THREADS" "$BLIS_NUM_THREADS" "$MKL_DYNAMIC" "$fd_threads_min" \
     "$fd_threads_max" "$mpi_launcher" "$cpu_affinity" "$fd_setup" \
-    "$fd_apply_avg" "$fd_apply_total" "$fd_apply_calls" "$outer_setup" \
-    "$outer_solve" "$outer_total" "$case_total" "$iterations" "$residual" \
-    "$l2" "$ksp_reason" "$wall_s" "$config_hash" "$result_file" \
-    "$console_file" "$reason" >> "$summary"
+    "$fd_apply_avg" "$fd_apply_total" "$fd_apply_calls" "$fd_memory" \
+    "$peak_rss_rank" "$peak_rss_sum" "$outer_setup" "$outer_solve" \
+    "$outer_total" "$case_total" "$iterations" "$residual" "$l2" \
+    "$ksp_reason" "$wall_s" "$config_hash" "$result_file" "$console_file" \
+    "$reason" >> "$summary"
 }
 
 # Write the deterministic 45-row manifest before any solve starts.

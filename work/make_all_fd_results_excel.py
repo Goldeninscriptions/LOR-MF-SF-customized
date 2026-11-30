@@ -55,6 +55,12 @@ METHODS_INFO = {
         "fill": "8064A2",
     },
 }
+MEMORY_RUNS = {
+    "p_left": "fd-memory-p7-n1024-p-left",
+    "p_right": "fd-memory-p7-n1024-p-right",
+    "k_left": "fd-memory-p7-n1024-k-left",
+    "k_right": "fd-memory-p7-n1024-k-right",
+}
 
 DARK = PatternFill("solid", fgColor="1F4E78")
 PALE = PatternFill("solid", fgColor="D9EAF7")
@@ -132,6 +138,30 @@ def load_and_validate() -> dict[tuple[int, int, str], dict[str, str]]:
     return records
 
 
+def load_memory_comparison() -> dict[str, dict[str, str]]:
+    records: dict[str, dict[str, str]] = {}
+    for method in METHODS:
+        path = RESULT_ROOT / MEMORY_RUNS[method] / "summary.tsv"
+        rows = read_tsv(path)
+        selected = [row for row in rows if row["p"] == "7" and row["n"] == "1024"]
+        if len(selected) != 1:
+            raise RuntimeError(f"expected one p=7,n=1024 memory result in {path}")
+        row = selected[0]
+        if row["status"] != "success" or int(row["return_code"]) != 0:
+            raise RuntimeError(f"unsuccessful memory result: {path}")
+        for field in (
+            "FD_estimated_memory_bytes_per_rank_max",
+            "peak_RSS_bytes_per_rank_max",
+            "peak_RSS_bytes_rank_sum_upper_bound",
+        ):
+            if number(row, field) is None:
+                raise RuntimeError(f"missing {field} in {path}")
+        records[method] = row
+    if {records[method]["MPI_ranks"] for method in METHODS} != {"56"}:
+        raise RuntimeError("memory comparison did not consistently use 56 MPI ranks")
+    return records
+
+
 def number(row: dict[str, str], field: str) -> float | None:
     value = row.get(field, "")
     return None if value in {"", "NA", "not_recorded", "not_applicable"} else float(value)
@@ -172,6 +202,7 @@ def add_readme(workbook: Workbook) -> None:
         ("outer_total", "outer_setup + outer_solve；不要再与FD setup相加，FD setup已发生在outer setup路径内"),
         ("FD apply", "累计时间、平均单次时间和调用次数均来自求解器内部计时"),
         ("完整性", "生成前强制检查四批各45组、全部success、返回码0，并核对同一(p,n)的MPI/线程配置"),
+        ("峰值内存页", "四种方法重新运行p=7,n=1024,56 ranks；峰值RSS来自每个rank的OS生命周期高水位"),
     ]
     sheet.merge_cells("A1:B1")
     sheet["A1"] = rows[0][0]
@@ -320,6 +351,53 @@ def add_case_comparison(
     sheet.row_dimensions[2].height = 38
 
 
+def add_memory_comparison(
+    workbook: Workbook,
+    records: dict[str, dict[str, str]],
+) -> None:
+    sheet = workbook.create_sheet("峰值内存_p7n1024", 3)
+    headers = [
+        "方法", "MPI ranks", "状态", "FD结构估算(MiB/rank)",
+        "进程峰值RSS(MiB/rank max)", "各rank峰值之和(GiB,上界)",
+        "外迭代", "case总时间(s)", "真相对残差",
+    ]
+    for col, label in enumerate(headers, 1):
+        style_header(sheet.cell(1, col, label))
+    for out_row, method in enumerate(METHODS, 2):
+        row = records[method]
+        values = [
+            METHODS_INFO[method]["label"], integer(row, "MPI_ranks"), row["status"],
+            number(row, "FD_estimated_memory_bytes_per_rank_max") / 2**20,
+            number(row, "peak_RSS_bytes_per_rank_max") / 2**20,
+            number(row, "peak_RSS_bytes_rank_sum_upper_bound") / 2**30,
+            integer(row, "outer_iterations"), number(row, "case_total_s"),
+            number(row, "relative_true_residual"),
+        ]
+        for col, value in enumerate(values, 1):
+            cell = sheet.cell(out_row, col, value)
+            style_body(cell)
+            if col in {4, 5, 6, 8}:
+                cell.number_format = "0.000"
+            elif col == 9:
+                cell.number_format = "0.000000E+00"
+    note_row = 7
+    sheet.merge_cells(start_row=note_row, start_column=1, end_row=note_row, end_column=9)
+    sheet.cell(note_row, 1,
+        "说明：FD结构估算只计FD持久数组；峰值RSS包含MPI、PETSc、Krylov向量、装配与FD。"
+        "“各rank峰值之和”是保守上界，不表示所有rank在同一时刻同时达到峰值。")
+    sheet.cell(note_row, 1).alignment = Alignment(wrap_text=True, vertical="top")
+    sheet.cell(note_row, 1).fill = PALE
+    sheet.cell(note_row, 1).border = BORDER
+    sheet.row_dimensions[note_row].height = 42
+    sheet.freeze_panes = "B2"
+    sheet.auto_filter.ref = "A1:I5"
+    sheet.sheet_view.showGridLines = False
+    widths = [20, 11, 11, 24, 28, 29, 11, 18, 19]
+    for col, width in enumerate(widths, 1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
+    sheet.row_dimensions[1].height = 42
+
+
 def add_pivot(
     workbook: Workbook,
     title: str,
@@ -368,11 +446,13 @@ def add_pivot(
 
 def build_workbook(
     records: dict[tuple[int, int, str], dict[str, str]],
+    memory_records: dict[str, dict[str, str]],
 ) -> Workbook:
     workbook = Workbook()
     add_readme(workbook)
     add_overview(workbook, records)
     add_case_comparison(workbook, records)
+    add_memory_comparison(workbook, memory_records)
     pivots: list[tuple[str, str, str]] = [
         ("状态", "status", "@"),
         ("case总时间_s", "case_total_s", "0.000000"),
@@ -413,7 +493,8 @@ def build_workbook(
 def verify_output() -> None:
     workbook = load_workbook(OUTPUT, read_only=True, data_only=False)
     expected_sheets = {
-        "说明", "综合明细", "逐算例横向对比", "状态", "case总时间_s",
+        "说明", "综合明细", "逐算例横向对比", "峰值内存_p7n1024",
+        "状态", "case总时间_s",
         "外层总时间_s", "FD建立_s", "FD应用累计_s", "FD应用平均_s",
         "FD应用次数", "外层setup_s", "外层solve_s", "外迭代数",
         "真相对残差", "L2误差", "PETSc收敛原因", "MPI ranks",
@@ -429,12 +510,14 @@ def verify_output() -> None:
 
 def main() -> None:
     records = load_and_validate()
-    workbook = build_workbook(records)
+    memory_records = load_memory_comparison()
+    workbook = build_workbook(records, memory_records)
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(OUTPUT)
     verify_output()
     print(f"wrote {OUTPUT}")
     print(f"validated {len(records)} successful results across {len(METHODS)} methods")
+    print("included four p=7,n=1024 peak-RSS comparison runs")
 
 
 if __name__ == "__main__":

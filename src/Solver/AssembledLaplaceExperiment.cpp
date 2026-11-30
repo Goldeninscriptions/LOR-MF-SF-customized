@@ -39,6 +39,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <sys/resource.h>
 #include <vector>
 
 namespace lor
@@ -952,6 +953,28 @@ PetscErrorCode run_assembled_laplace_experiment(
     const PetscLogDouble local_case_time = case_end - case_start;
     PetscCallMPI(MPI_Allreduce(&local_case_time,
         &results.time_case_total_s, 1, MPI_DOUBLE, MPI_MAX, comm));
+
+    // Capture the operating-system resident-set high-water mark while the
+    // assembled operators, FD context and Krylov work vectors are still
+    // alive.  Linux reports ru_maxrss in KiB (macOS reports bytes).  The
+    // maximum is the relevant per-rank capacity requirement.  Summing rank
+    // high-water marks gives a deliberately conservative job-level bound;
+    // it is not described as a simultaneous aggregate peak.
+    struct rusage resource_usage {};
+    PetscCheck(getrusage(RUSAGE_SELF, &resource_usage) == 0, comm,
+        PETSC_ERR_SYS, "getrusage(RUSAGE_SELF) failed");
+#if defined(__APPLE__)
+    const PetscLogDouble local_peak_rss_bytes =
+        static_cast<PetscLogDouble>(resource_usage.ru_maxrss);
+#else
+    const PetscLogDouble local_peak_rss_bytes =
+        static_cast<PetscLogDouble>(resource_usage.ru_maxrss) * 1024.0;
+#endif
+    PetscCallMPI(MPI_Allreduce(&local_peak_rss_bytes,
+        &results.peak_rss_bytes_per_rank_max, 1, MPI_DOUBLE, MPI_MAX, comm));
+    PetscCallMPI(MPI_Allreduce(&local_peak_rss_bytes,
+        &results.peak_rss_bytes_rank_sum_upper_bound, 1,
+        MPI_DOUBLE, MPI_SUM, comm));
     std::string output_error;
     if (partition->rank() == root)
         try
