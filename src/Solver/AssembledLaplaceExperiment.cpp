@@ -69,55 +69,65 @@ void broadcast_root_error(std::string &message, const int root,
         throw std::runtime_error("Cannot broadcast refinement error");
 }
 
-// The first explicit DMG implementation is intentionally restricted to an
-// axis-aligned affine rectangle.  Validate the complete control net against
-// the affine B-spline representation and return its two physical lengths.
-std::array<double, 2> axis_aligned_rectangle_lengths(
-    const BSplinePatch<2> &patch)
+// Validate the complete refined control net against an axis-aligned affine
+// tensor box and return its physical lengths. This is shared by the original
+// 2D derivative-Greville path and the 3D FD-only extension.
+template <int Dim>
+std::array<double, Dim> axis_aligned_box_lengths(
+    const BSplinePatch<Dim> &patch)
 {
-    if (patch.degree(0) != patch.degree(1) || patch.degree(0) < 2)
-        throw std::invalid_argument(
-            "derivative_greville_mass requires equal 2D degrees p>=2");
+    for (int direction = 0; direction < Dim; ++direction)
+        if (patch.degree(direction) != patch.degree(0) ||
+            patch.degree(direction) < 2)
+            throw std::invalid_argument(
+                "fast diagonalization requires equal degrees p>=2");
     const auto shape = patch.basis_shape();
-    const LexicographicOrdering<2> ordering(shape);
-    const auto gx = strict_greville_points(
-        patch.degree(0), patch.knots(0));
-    const auto gy = strict_greville_points(
-        patch.degree(1), patch.knots(1));
-    const auto &origin = patch.control_point(ordering.global_index({0, 0}));
-    const auto &right = patch.control_point(
-        ordering.global_index({shape[0] - 1, 0}));
-    const auto &top = patch.control_point(
-        ordering.global_index({0, shape[1] - 1}));
-    const double length_x = right[0] - origin[0];
-    const double length_y = top[1] - origin[1];
-    if (!(length_x > 0.0) || !(length_y > 0.0))
-        throw std::invalid_argument(
-            "derivative_greville_mass requires positively oriented rectangle");
-    const double parameter_x0 = patch.knots(0)[patch.degree(0)];
-    const double parameter_x1 =
-        patch.knots(0)[patch.num_basis(0)];
-    const double parameter_y0 = patch.knots(1)[patch.degree(1)];
-    const double parameter_y1 =
-        patch.knots(1)[patch.num_basis(1)];
-    const double tolerance = 2.0e-11 *
-        std::max({1.0, std::abs(length_x), std::abs(length_y)});
-    for (int j = 0; j < shape[1]; ++j)
-        for (int i = 0; i < shape[0]; ++i)
+    const LexicographicOrdering<Dim> ordering(shape);
+    typename LexicographicOrdering<Dim>::Index zero{};
+    const auto &origin = patch.control_point(ordering.global_index(zero));
+    std::array<double, Dim> lengths{};
+    std::array<std::vector<double>, Dim> greville;
+    std::array<double, Dim> parameter_lower{};
+    std::array<double, Dim> parameter_upper{};
+    double scale = 1.0;
+    for (int direction = 0; direction < Dim; ++direction)
+    {
+        auto endpoint = zero;
+        endpoint[direction] = shape[direction] - 1;
+        const auto &point = patch.control_point(
+            ordering.global_index(endpoint));
+        lengths[direction] = point[direction] - origin[direction];
+        if (!(lengths[direction] > 0.0))
+            throw std::invalid_argument(
+                "fast diagonalization requires a positively oriented box");
+        scale = std::max(scale, std::abs(lengths[direction]));
+        greville[direction] = strict_greville_points(
+            patch.degree(direction), patch.knots(direction));
+        parameter_lower[direction] =
+            patch.knots(direction)[patch.degree(direction)];
+        parameter_upper[direction] =
+            patch.knots(direction)[patch.num_basis(direction)];
+    }
+    const double tolerance = 2.0e-11 * scale;
+    for (int global = 0; global < ordering.size(); ++global)
+    {
+        const auto index = ordering.multi_index(global);
+        const auto &point = patch.control_point(global);
+        for (int component = 0; component < Dim; ++component)
         {
-            const double sx = (gx[i] - parameter_x0) /
-                (parameter_x1 - parameter_x0);
-            const double sy = (gy[j] - parameter_y0) /
-                (parameter_y1 - parameter_y0);
-            const auto &point = patch.control_point(
-                ordering.global_index({i, j}));
-            if (std::abs(point[0] - (origin[0] + length_x * sx)) > tolerance ||
-                std::abs(point[1] - (origin[1] + length_y * sy)) > tolerance)
+            const double parameter =
+                (greville[component][index[component]] -
+                 parameter_lower[component]) /
+                (parameter_upper[component] - parameter_lower[component]);
+            const double expected =
+                origin[component] + lengths[component] * parameter;
+            if (std::abs(point[component] - expected) > tolerance)
                 throw std::invalid_argument(
-                    "derivative_greville_mass supports only an axis-aligned "
-                    "affine rectangle in the assembled benchmark");
+                    "fast diagonalization supports only an axis-aligned "
+                    "affine box in the assembled benchmark");
         }
-    return {length_x, length_y};
+    }
+    return lengths;
 }
 
 // Create the minimal geometry and execute p/h/k refinement on root only, then
@@ -378,7 +388,8 @@ PetscErrorCode run_assembled_laplace_experiment(
             DistributedGrevillePCMode::tensor_transpose;
     }
     DerivativeGreville2DResult derivative_greville;
-    FastDiagonalizationOptions2D fd_options;
+    FastDiagonalizationOptions2D fd_options_2d;
+    FastDiagonalizationOptions3D fd_options_3d;
     if (uses_preconditioner_matrix &&
         options.preconditioner_matrix_source ==
             PreconditionerMatrixSource::derivative_greville_mass)
@@ -388,7 +399,7 @@ PetscErrorCode run_assembled_laplace_experiment(
             std::array<double, 2> lengths{};
             try
             {
-                lengths = axis_aligned_rectangle_lengths(patch);
+                lengths = axis_aligned_box_lengths<2>(patch);
             }
             catch (const std::exception &error)
             {
@@ -414,54 +425,62 @@ PetscErrorCode run_assembled_laplace_experiment(
     }
     if (uses_fast_diagonalization)
     {
+        // FD reshapes every algebraic Vec as a direction-0-fast tensor.
+        // Validate the reduced ID map instead of assuming boundary removal
+        // preserved the required lexicographic numbering.
+        const auto shape = patch.basis_shape();
+        int expected_free_id = 0;
+        for (int global = 0; global < ordering.size(); ++global)
+        {
+            const auto index = ordering.multi_index(global);
+            bool boundary = false;
+            for (int direction = 0; direction < Dim; ++direction)
+                boundary = boundary || index[direction] == 0 ||
+                    index[direction] + 1 == shape[direction];
+            const int id = ID_map.get_ID(global);
+            PetscCheck(boundary ? id == -1 : id == expected_free_id,
+                comm, PETSC_ERR_SUP,
+                "FD modes require full-boundary Dirichlet elimination "
+                "and direction-0-fast free IDs");
+            if (!boundary)
+                ++expected_free_id;
+        }
+        PetscCheck(expected_free_id == ID_map.num_free_dofs(), comm,
+            PETSC_ERR_SUP,
+            "FD free-ID count is incompatible with a tensor-product interior");
+        std::array<double, Dim> lengths{};
+        try
+        {
+            lengths = axis_aligned_box_lengths<Dim>(patch);
+        }
+        catch (const std::exception &error)
+        {
+            SETERRQ(comm, PETSC_ERR_ARG_WRONG, "%s", error.what());
+        }
+        const FastDiagonalizationOperatorSource operator_source =
+            (options.lor_pc == LORPCMode::left_gmres_k_fd ||
+             options.lor_pc == LORPCMode::right_fgmres_k_fd) ?
+            FastDiagonalizationOperatorSource::high_order_stiffness :
+            FastDiagonalizationOperatorSource::derivative_greville_mass;
         if constexpr (Dim == 2)
         {
-            // FD reshapes every algebraic Vec as an mx-by-my column-major
-            // matrix. Validate the actual reduced ID map rather than assuming
-            // that full-space x-fast numbering survived boundary elimination.
-            const auto shape = patch.basis_shape();
-            int expected_free_id = 0;
-            for (int j = 0; j < shape[1]; ++j)
-                for (int i = 0; i < shape[0]; ++i)
-                {
-                    const int id = ID_map.get_ID(
-                        ordering.global_index({i, j}));
-                    const bool boundary = i == 0 || i + 1 == shape[0] ||
-                        j == 0 || j + 1 == shape[1];
-                    PetscCheck(boundary ? id == -1 : id == expected_free_id,
-                        comm, PETSC_ERR_SUP,
-                        "FD modes require full-boundary Dirichlet "
-                        "elimination and x-fast free IDs");
-                    if (!boundary)
-                        ++expected_free_id;
-                }
-            PetscCheck(expected_free_id == ID_map.num_free_dofs(), comm,
-                PETSC_ERR_SUP,
-                "FD free-ID count is incompatible with a "
-                "tensor-product interior");
-            std::array<double, 2> lengths{};
-            try
-            {
-                lengths = axis_aligned_rectangle_lengths(patch);
-            }
-            catch (const std::exception &error)
-            {
-                SETERRQ(comm, PETSC_ERR_ARG_WRONG, "%s", error.what());
-            }
-            fd_options.degree = patch.degree(0);
-            fd_options.knots[0] = patch.knots(0);
-            fd_options.knots[1] = patch.knots(1);
-            fd_options.length_x = lengths[0];
-            fd_options.length_y = lengths[1];
-            fd_options.operator_source =
-                (options.lor_pc == LORPCMode::left_gmres_k_fd ||
-                 options.lor_pc == LORPCMode::right_fgmres_k_fd) ?
-                FastDiagonalizationOperatorSource::high_order_stiffness :
-                FastDiagonalizationOperatorSource::derivative_greville_mass;
+            fd_options_2d.degree = patch.degree(0);
+            fd_options_2d.knots[0] = patch.knots(0);
+            fd_options_2d.knots[1] = patch.knots(1);
+            fd_options_2d.length_x = lengths[0];
+            fd_options_2d.length_y = lengths[1];
+            fd_options_2d.operator_source = operator_source;
         }
         else
-            SETERRQ(comm, PETSC_ERR_SUP,
-                "FD modes support only 2D");
+        {
+            fd_options_3d.degree = patch.degree(0);
+            for (int direction = 0; direction < 3; ++direction)
+            {
+                fd_options_3d.knots[direction] = patch.knots(direction);
+                fd_options_3d.lengths[direction] = lengths[direction];
+            }
+            fd_options_3d.operator_source = operator_source;
+        }
     }
     PetscLogDouble preconditioner_construction_time = 0.0;
     if (uses_preconditioner_matrix)
@@ -509,10 +528,18 @@ PetscErrorCode run_assembled_laplace_experiment(
                 high_load.vector, options.lor_pc, options.tolerances,
                 &original_solve));
         if (uses_fast_diagonalization)
-            PetscCall(solve_with_fast_diagonalization(
-                high_stiffness.matrix, high_load.vector, options.lor_pc,
-                fd_options,
-                options.tolerances, &preconditioned_solve));
+        {
+            if constexpr (Dim == 2)
+                PetscCall(solve_with_fast_diagonalization(
+                    high_stiffness.matrix, high_load.vector, options.lor_pc,
+                    fd_options_2d,
+                    options.tolerances, &preconditioned_solve));
+            else
+                PetscCall(solve_with_fast_diagonalization(
+                    high_stiffness.matrix, high_load.vector, options.lor_pc,
+                    fd_options_3d,
+                    options.tolerances, &preconditioned_solve));
+        }
         else
             PetscCall(solve_with_lor(high_stiffness.matrix,
                 preconditioner_matrix, high_load.vector, options.lor_pc,
@@ -827,10 +854,14 @@ PetscErrorCode run_assembled_laplace_experiment(
             preconditioned_solve.fd_x_eigen_residual;
         results.fd_y_eigen_residual =
             preconditioned_solve.fd_y_eigen_residual;
+        results.fd_z_eigen_residual =
+            preconditioned_solve.fd_z_eigen_residual;
         results.fd_x_mass_orthogonality_error =
             preconditioned_solve.fd_x_mass_orthogonality_error;
         results.fd_y_mass_orthogonality_error =
             preconditioned_solve.fd_y_mass_orthogonality_error;
+        results.fd_z_mass_orthogonality_error =
+            preconditioned_solve.fd_z_mass_orthogonality_error;
         results.reason_lor_K = preconditioned_solve.reason;
     }
     if (options.compute_l2_error)

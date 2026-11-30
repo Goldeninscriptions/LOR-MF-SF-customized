@@ -29,6 +29,21 @@ struct FastDiagonalizationOptions2D
     bool retain_1d_operators = false; // Validation only; false in production.
 };
 
+// Three-dimensional tensor-sum analogue.  The initial 3D backend deliberately
+// uses a replicated transformed vector on every rank: this remains robust when
+// the requested MPI count exceeds a directional free-space extent (the
+// p=7,n=32 diagnostic uses 56 ranks for 37 free coefficients per direction).
+struct FastDiagonalizationOptions3D
+{
+    int degree = 0;
+    std::array<std::vector<double>, 3> knots;
+    std::array<double, 3> lengths{1.0, 1.0, 1.0};
+    FastDiagonalizationOperatorSource operator_source =
+        FastDiagonalizationOperatorSource::derivative_greville_mass;
+    PetscReal validation_tolerance = 1.0e-9;
+    bool retain_1d_operators = false;
+};
+
 // Column-major one-dimensional generalized eigensystem. Operators are kept
 // only when retain_1d_operators is requested by a small validation case.
 struct FastDiagonalizationEigensystem1D
@@ -116,6 +131,33 @@ struct FastDiagonalizationContext2D
     bool setup_complete = false;
 };
 
+// Reusable replicated 3D FD state. PETSc vectors retain their ordinary
+// contiguous ownership, while PCApply all-gathers one x-fast mx*my*mz tensor,
+// performs the six dense directional transforms locally, and copies back only
+// the owned output interval. This is a correctness/diagnostic backend for the
+// requested moderate 32^3 experiment, not a claim of scalable 3D FD.
+struct FastDiagonalizationContext3D
+{
+    FastDiagonalizationOptions3D options;
+    FastDiagonalizationEigensystem1D x;
+    FastDiagonalizationEigensystem1D y;
+    FastDiagonalizationEigensystem1D z;
+    std::array<PetscReal, 3> weights{};
+    MPI_Comm communicator = MPI_COMM_NULL;
+    PetscMPIInt rank = 0;
+    PetscMPIInt ranks = 1;
+    PetscInt vector_begin = 0;
+    PetscInt vector_end = 0;
+    std::vector<PetscMPIInt> vector_counts;
+    std::vector<PetscMPIInt> vector_displacements;
+    std::vector<PetscScalar> gathered;
+    std::vector<PetscScalar> work_first;
+    std::vector<PetscScalar> work_second;
+    std::vector<PetscReal> diagonal_inverse;
+    FastDiagonalizationStatistics statistics;
+    bool setup_complete = false;
+};
+
 PetscErrorCode setup_fast_diagonalization_2d(
     MPI_Comm comm, const FastDiagonalizationOptions2D &options,
     FastDiagonalizationContext2D *context);
@@ -141,6 +183,16 @@ PetscErrorCode fast_diagonalization_layout_round_trip(
 
 PetscLogDouble fast_diagonalization_apply_average_seconds(
     const FastDiagonalizationContext2D &context) noexcept;
+
+PetscErrorCode setup_fast_diagonalization_3d(
+    MPI_Comm comm, const FastDiagonalizationOptions3D &options,
+    Vec layout_template, FastDiagonalizationContext3D *context);
+
+PetscErrorCode apply_fast_diagonalization_3d(
+    FastDiagonalizationContext3D *context, Vec input, Vec output);
+
+PetscLogDouble fast_diagonalization_apply_average_seconds(
+    const FastDiagonalizationContext3D &context) noexcept;
 
 } // namespace lor
 

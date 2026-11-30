@@ -330,7 +330,7 @@ ExperimentOptions read_experiment_options(const int dimension)
             "greville_mass_tensor currently supports only 2D");
     if (options.preconditioner_matrix_source ==
             PreconditionerMatrixSource::derivative_greville_mass &&
-        dimension != 2)
+        dimension != 2 && !uses_fd)
         throw std::invalid_argument(
             "derivative_greville_mass currently supports only 2D in the "
             "assembled benchmark; use the standalone 1D driver for 1D");
@@ -1102,10 +1102,14 @@ void write_experiment_results(const std::string &filename,
                    << results.fd_x_eigen_residual << '\n'
                    << "fd_y_eigen_residual = "
                    << results.fd_y_eigen_residual << '\n'
+                   << "fd_z_eigen_residual = "
+                   << results.fd_z_eigen_residual << '\n'
                    << "fd_x_mass_orthogonality_error = "
                    << results.fd_x_mass_orthogonality_error << '\n'
                    << "fd_y_mass_orthogonality_error = "
                    << results.fd_y_mass_orthogonality_error << '\n'
+                   << "fd_z_mass_orthogonality_error = "
+                   << results.fd_z_mass_orthogonality_error << '\n'
                    // Stable specification names; *_seconds keys above are
                    // retained for existing result parsers.
                    << "fd_1d_build_time = "

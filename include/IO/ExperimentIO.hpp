@@ -255,8 +255,10 @@ struct ExperimentResults
     PetscInt fd_blas_threads_max = -1;
     PetscReal fd_x_eigen_residual = 0.0;
     PetscReal fd_y_eigen_residual = 0.0;
+    PetscReal fd_z_eigen_residual = 0.0;
     PetscReal fd_x_mass_orthogonality_error = 0.0;
     PetscReal fd_y_mass_orthogonality_error = 0.0;
+    PetscReal fd_z_mass_orthogonality_error = 0.0;
     KSPConvergedReason reason_K = KSP_CONVERGED_ITERATING;
     KSPConvergedReason reason_lor_K = KSP_CONVERGED_ITERATING;
 

@@ -46,8 +46,10 @@ struct LORShellContext
     PetscReal amg_operator_complexity = 0.0;
     PetscReal amg_single_cycle_residual_ratio = 0.0;
     PetscLogDouble diagnostic_probe_cycle_time_seconds = 0.0;
-    FastDiagonalizationContext2D *fd_context = nullptr;
-    const FastDiagonalizationOptions2D *fd_options = nullptr; // Non-owning.
+    FastDiagonalizationContext2D *fd_context_2d = nullptr;
+    FastDiagonalizationContext3D *fd_context_3d = nullptr;
+    const FastDiagonalizationOptions2D *fd_options_2d = nullptr; // Non-owning.
+    const FastDiagonalizationOptions3D *fd_options_3d = nullptr; // Non-owning.
     Vec fd_layout_template = nullptr; // Non-owning; outlives outer KSP.
 };
 
@@ -59,10 +61,17 @@ PetscErrorCode setup_lor_shell(PC pc)
     PetscCheck(context != nullptr, PetscObjectComm((PetscObject)pc),
         PETSC_ERR_ARG_NULL, "LOR shell context must not be null");
     if (context->kind == ShellApplyKind::fast_diagonalization &&
-        !context->fd_context->setup_complete)
+        context->fd_context_2d != nullptr &&
+        !context->fd_context_2d->setup_complete)
         PetscCall(setup_fast_diagonalization_2d(
-            PetscObjectComm((PetscObject)pc), *context->fd_options,
-            context->fd_layout_template, context->fd_context));
+            PetscObjectComm((PetscObject)pc), *context->fd_options_2d,
+            context->fd_layout_template, context->fd_context_2d));
+    if (context->kind == ShellApplyKind::fast_diagonalization &&
+        context->fd_context_3d != nullptr &&
+        !context->fd_context_3d->setup_complete)
+        PetscCall(setup_fast_diagonalization_3d(
+            PetscObjectComm((PetscObject)pc), *context->fd_options_3d,
+            context->fd_layout_template, context->fd_context_3d));
     PetscFunctionReturn(PETSC_SUCCESS);
 }
 
@@ -178,8 +187,14 @@ PetscErrorCode apply_lor_shell(PC pc, Vec residual, Vec correction)
     PetscCall(PetscTime(&start));
     PetscInt iterations = 0;
     if (context->kind == ShellApplyKind::fast_diagonalization)
-        PetscCall(apply_fast_diagonalization_2d(
-            context->fd_context, residual, correction));
+    {
+        if (context->fd_context_2d != nullptr)
+            PetscCall(apply_fast_diagonalization_2d(
+                context->fd_context_2d, residual, correction));
+        else
+            PetscCall(apply_fast_diagonalization_3d(
+                context->fd_context_3d, residual, correction));
+    }
     else if (context->kind == ShellApplyKind::amg_only)
     {
         // Apply a fixed residual-correction polynomial. The first cycle uses
@@ -264,7 +279,8 @@ PetscErrorCode destroy_lor_shell(PC pc)
         PetscCall(VecDestroy(&context->diagonal_inverse));
         PetscCall(VecDestroy(&context->work));
         PetscCall(VecDestroy(&context->cycle_correction));
-        delete context->fd_context;
+        delete context->fd_context_2d;
+        delete context->fd_context_3d;
         delete context;
     }
     PetscFunctionReturn(PETSC_SUCCESS);
@@ -277,7 +293,8 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
     const SolverTolerances &tolerances,
     const FixedJacobiParameters &fixed_jacobi,
     const FixedAMGCycleParameters &fixed_amg_cycles,
-    const FastDiagonalizationOptions2D *fd_options,
+    const FastDiagonalizationOptions2D *fd_options_2d,
+    const FastDiagonalizationOptions3D *fd_options_3d,
     LinearSolveResult *result)
 {
     PetscFunctionBeginUser;
@@ -333,7 +350,8 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
     PetscCheck(!apply_preconditioner || !lor_pc_mode_uses_lor_matrix(mode) ||
         has_lor, comm, PETSC_ERR_ARG_NULL,
         "Selected LOR preconditioner requires an assembled K_LOR matrix");
-    PetscCheck(!use_fd || fd_options != nullptr, comm, PETSC_ERR_ARG_NULL,
+    PetscCheck(!use_fd || (fd_options_2d != nullptr) !=
+        (fd_options_3d != nullptr), comm, PETSC_ERR_ARG_NULL,
         "FD modes require fast-diagonalization setup options");
 
     // Use FGMRES for the selected right-preconditioned comparison modes. The
@@ -387,8 +405,18 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
         if (use_fd)
         {
             shell_context->kind = ShellApplyKind::fast_diagonalization;
-            shell_context->fd_context = new FastDiagonalizationContext2D;
-            shell_context->fd_options = fd_options;
+            if (fd_options_2d != nullptr)
+            {
+                shell_context->fd_context_2d =
+                    new FastDiagonalizationContext2D;
+                shell_context->fd_options_2d = fd_options_2d;
+            }
+            else
+            {
+                shell_context->fd_context_3d =
+                    new FastDiagonalizationContext3D;
+                shell_context->fd_options_3d = fd_options_3d;
+            }
             shell_context->fd_layout_template = load;
         }
         else if (use_exact_lu)
@@ -604,21 +632,29 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
             MPI_DOUBLE, MPI_MAX, comm));
         if (shell_context->kind == ShellApplyKind::fast_diagonalization)
         {
-            const FastDiagonalizationContext2D &fd =
-                *shell_context->fd_context;
+            const bool is_3d = shell_context->fd_context_3d != nullptr;
+            const FastDiagonalizationStatistics &fd_statistics = is_3d ?
+                shell_context->fd_context_3d->statistics :
+                shell_context->fd_context_2d->statistics;
+            const FastDiagonalizationEigensystem1D &fd_x = is_3d ?
+                shell_context->fd_context_3d->x :
+                shell_context->fd_context_2d->x;
+            const FastDiagonalizationEigensystem1D &fd_y = is_3d ?
+                shell_context->fd_context_3d->y :
+                shell_context->fd_context_2d->y;
             const PetscLogDouble local_times[] = {
-                fd.statistics.assembly_1d_seconds,
-                fd.statistics.eigendecomposition_seconds,
-                fd.statistics.broadcast_seconds,
-                fd.statistics.communication_plan_seconds,
-                fd.statistics.setup_seconds,
-                fd.statistics.apply_total_seconds,
-                fd.statistics.petsc_to_slab_seconds,
-                fd.statistics.slab_transpose_seconds,
-                fd.statistics.gemm_seconds,
-                fd.statistics.diagonal_scale_seconds,
-                fd.statistics.slab_to_petsc_seconds,
-                fd.statistics.estimated_memory_bytes};
+                fd_statistics.assembly_1d_seconds,
+                fd_statistics.eigendecomposition_seconds,
+                fd_statistics.broadcast_seconds,
+                fd_statistics.communication_plan_seconds,
+                fd_statistics.setup_seconds,
+                fd_statistics.apply_total_seconds,
+                fd_statistics.petsc_to_slab_seconds,
+                fd_statistics.slab_transpose_seconds,
+                fd_statistics.gemm_seconds,
+                fd_statistics.diagonal_scale_seconds,
+                fd_statistics.slab_to_petsc_seconds,
+                fd_statistics.estimated_memory_bytes};
             PetscLogDouble maximum_times[12]{};
             PetscCallMPI(MPI_Allreduce(local_times, maximum_times, 12,
                 MPI_DOUBLE, MPI_MAX, comm));
@@ -637,15 +673,15 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
             PetscInt setup_min = 0, setup_max = 0;
             PetscInt apply_min = 0, apply_max = 0;
             PetscInt eigen_total = 0;
-            PetscCallMPI(MPI_Allreduce(&fd.statistics.setup_calls,
+            PetscCallMPI(MPI_Allreduce(&fd_statistics.setup_calls,
                 &setup_min, 1, MPIU_INT, MPI_MIN, comm));
-            PetscCallMPI(MPI_Allreduce(&fd.statistics.setup_calls,
+            PetscCallMPI(MPI_Allreduce(&fd_statistics.setup_calls,
                 &setup_max, 1, MPIU_INT, MPI_MAX, comm));
-            PetscCallMPI(MPI_Allreduce(&fd.statistics.apply_calls,
+            PetscCallMPI(MPI_Allreduce(&fd_statistics.apply_calls,
                 &apply_min, 1, MPIU_INT, MPI_MIN, comm));
-            PetscCallMPI(MPI_Allreduce(&fd.statistics.apply_calls,
+            PetscCallMPI(MPI_Allreduce(&fd_statistics.apply_calls,
                 &apply_max, 1, MPIU_INT, MPI_MAX, comm));
-            PetscCallMPI(MPI_Allreduce(&fd.statistics.eigensolve_calls,
+            PetscCallMPI(MPI_Allreduce(&fd_statistics.eigensolve_calls,
                 &eigen_total, 1, MPIU_INT, MPI_SUM, comm));
             PetscCheck(setup_min == setup_max && apply_min == apply_max,
                 comm, PETSC_ERR_PLIB,
@@ -653,18 +689,25 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
             result->fd_setup_calls = setup_max;
             result->fd_apply_calls = apply_max;
             result->fd_eigensolve_calls = eigen_total;
-            PetscCallMPI(MPI_Allreduce(&fd.statistics.blas_threads,
+            PetscCallMPI(MPI_Allreduce(&fd_statistics.blas_threads,
                 &result->fd_blas_threads_min, 1, MPIU_INT, MPI_MIN, comm));
-            PetscCallMPI(MPI_Allreduce(&fd.statistics.blas_threads,
+            PetscCallMPI(MPI_Allreduce(&fd_statistics.blas_threads,
                 &result->fd_blas_threads_max, 1, MPIU_INT, MPI_MAX, comm));
-            result->fd_x_eigen_residual = fd.x.eigen_residual;
-            result->fd_y_eigen_residual = fd.y.eigen_residual;
+            result->fd_x_eigen_residual = fd_x.eigen_residual;
+            result->fd_y_eigen_residual = fd_y.eigen_residual;
             result->fd_x_mass_orthogonality_error =
-                fd.x.mass_orthogonality_error;
+                fd_x.mass_orthogonality_error;
             result->fd_y_mass_orthogonality_error =
-                fd.y.mass_orthogonality_error;
+                fd_y.mass_orthogonality_error;
+            if (is_3d)
+            {
+                result->fd_z_eigen_residual =
+                    shell_context->fd_context_3d->z.eigen_residual;
+                result->fd_z_mass_orthogonality_error =
+                    shell_context->fd_context_3d->z.mass_orthogonality_error;
+            }
             PetscCheck(result->fd_setup_calls == 1 &&
-                result->fd_eigensolve_calls == 2 &&
+                result->fd_eigensolve_calls == (is_3d ? 3 : 2) &&
                 result->fd_apply_calls == result->pc_applications,
                 comm, PETSC_ERR_PLIB,
                 "FD lifecycle counters are inconsistent with PCSHELL calls");
@@ -882,7 +925,8 @@ PetscErrorCode solve_unpreconditioned(Mat stiffness, Vec load,
     const FixedAMGCycleParameters unused_fixed_amg_cycles;
     return solve(stiffness, nullptr, load, mode, false,
         InnerPCMode::jacobi, tolerances,
-        unused_fixed_jacobi, unused_fixed_amg_cycles, nullptr, result);
+        unused_fixed_jacobi, unused_fixed_amg_cycles,
+        nullptr, nullptr, result);
 }
 
 PetscErrorCode solve_with_lor(Mat stiffness, Mat lor_stiffness, Vec load,
@@ -893,7 +937,8 @@ PetscErrorCode solve_with_lor(Mat stiffness, Mat lor_stiffness, Vec load,
     LinearSolveResult *result)
 {
     return solve(stiffness, lor_stiffness, load, mode, true, inner_pc_mode,
-        tolerances, fixed_jacobi, fixed_amg_cycles, nullptr, result);
+        tolerances, fixed_jacobi, fixed_amg_cycles,
+        nullptr, nullptr, result);
 }
 
 PetscErrorCode solve_with_fast_diagonalization(Mat stiffness, Vec load,
@@ -912,7 +957,26 @@ PetscErrorCode solve_with_fast_diagonalization(Mat stiffness, Vec load,
     const FixedAMGCycleParameters unused_fixed_amg_cycles;
     return solve(stiffness, nullptr, load, mode, true,
         InnerPCMode::jacobi, tolerances, unused_fixed_jacobi,
-        unused_fixed_amg_cycles, &fd_options, result);
+        unused_fixed_amg_cycles, &fd_options, nullptr, result);
+}
+
+PetscErrorCode solve_with_fast_diagonalization(Mat stiffness, Vec load,
+    const LORPCMode mode,
+    const FastDiagonalizationOptions3D &fd_options,
+    const SolverTolerances &tolerances, LinearSolveResult *result)
+{
+    const MPI_Comm comm = PetscObjectComm(
+        reinterpret_cast<PetscObject>(stiffness));
+    PetscCheck(mode == LORPCMode::right_fgmres_fd ||
+        mode == LORPCMode::left_gmres_fd ||
+        mode == LORPCMode::left_gmres_k_fd ||
+        mode == LORPCMode::right_fgmres_k_fd, comm, PETSC_ERR_ARG_WRONG,
+        "Fast diagonalization requires a supported FD solver mode");
+    const FixedJacobiParameters unused_fixed_jacobi;
+    const FixedAMGCycleParameters unused_fixed_amg_cycles;
+    return solve(stiffness, nullptr, load, mode, true,
+        InnerPCMode::jacobi, tolerances, unused_fixed_jacobi,
+        unused_fixed_amg_cycles, nullptr, &fd_options, result);
 }
 
 PetscErrorCode destroy_linear_solve_result(LinearSolveResult *result)

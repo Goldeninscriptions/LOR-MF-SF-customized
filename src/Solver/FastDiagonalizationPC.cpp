@@ -994,4 +994,256 @@ PetscLogDouble fast_diagonalization_apply_average_seconds(
         0.0;
 }
 
+PetscErrorCode setup_fast_diagonalization_3d(const MPI_Comm comm,
+    const FastDiagonalizationOptions3D &options, Vec layout_template,
+    FastDiagonalizationContext3D *context)
+{
+    PetscFunctionBeginUser;
+    PetscCheck(context != nullptr && layout_template != nullptr, comm,
+        PETSC_ERR_ARG_NULL, "3D FD context and Vec template must not be null");
+    PetscCheck(!context->setup_complete, comm, PETSC_ERR_ARG_WRONGSTATE,
+        "3D FD context setup may be performed only once");
+    PetscCheck(options.degree >= 2, comm, PETSC_ERR_ARG_OUTOFRANGE,
+        "3D FD requires polynomial degree p>=2");
+    PetscCheck(!options.retain_1d_operators, comm, PETSC_ERR_SUP,
+        "Retained 1D operators are not supported by distributed 3D FD");
+    for (int direction = 0; direction < 3; ++direction)
+    {
+        PetscCheck(options.lengths[direction] > 0.0 &&
+            std::isfinite(options.lengths[direction]), comm,
+            PETSC_ERR_ARG_OUTOFRANGE,
+            "3D FD box lengths must be finite and positive");
+        PetscCall(check_reference_interval(options.degree,
+            options.knots[direction], direction == 0 ? "x" :
+                (direction == 1 ? "y" : "z")));
+    }
+    PetscCheck(options.validation_tolerance > 0.0 &&
+        std::isfinite(options.validation_tolerance), comm,
+        PETSC_ERR_ARG_OUTOFRANGE,
+        "3D FD validation tolerance must be finite and positive");
+
+    PetscLogDouble setup_begin = 0.0, phase_begin = 0.0, phase_end = 0.0;
+    PetscCall(PetscTime(&setup_begin));
+    PetscCallMPI(MPI_Comm_rank(comm, &context->rank));
+    PetscCallMPI(MPI_Comm_size(comm, &context->ranks));
+    context->communicator = comm;
+    context->options = options;
+    const double lx = options.lengths[0];
+    const double ly = options.lengths[1];
+    const double lz = options.lengths[2];
+    context->weights = {ly * lz / lx, lx * lz / ly, lx * ly / lz};
+
+    PetscMPIInt root_error = PETSC_SUCCESS;
+    if (context->rank == 0)
+    {
+        FastDiagonalizationEigensystem1D *systems[3] = {
+            &context->x, &context->y, &context->z};
+        for (int direction = 0;
+             direction < 3 && root_error == PETSC_SUCCESS; ++direction)
+        {
+            root_error = build_eigensystem(options.degree,
+                options.knots[direction], options.operator_source,
+                options.validation_tolerance, false, systems[direction],
+                &context->statistics.assembly_1d_seconds,
+                &context->statistics.eigendecomposition_seconds);
+            if (root_error == PETSC_SUCCESS)
+                ++context->statistics.eigensolve_calls;
+        }
+    }
+    PetscCallMPI(MPI_Bcast(&root_error, 1, MPI_INT, 0, comm));
+    PetscCheck(root_error == PETSC_SUCCESS, comm, root_error,
+        "3D FD rank-0 one-dimensional eigensystem setup failed");
+    PetscCallMPI(MPI_Barrier(comm));
+    PetscCall(PetscTime(&phase_begin));
+    PetscCall(broadcast_eigensystem(comm, context->rank, &context->x));
+    PetscCall(broadcast_eigensystem(comm, context->rank, &context->y));
+    PetscCall(broadcast_eigensystem(comm, context->rank, &context->z));
+    PetscCallMPI(MPI_Bcast(
+        context->weights.data(), 3, MPIU_REAL, 0, comm));
+    PetscCall(PetscTime(&phase_end));
+    context->statistics.broadcast_seconds = phase_end - phase_begin;
+
+    PetscInt xy = 0, global_size = 0;
+    PetscCall(PetscIntMultError(context->x.size, context->y.size, &xy));
+    PetscCall(PetscIntMultError(xy, context->z.size, &global_size));
+    PetscInt vector_size = 0, local_size = 0;
+    PetscCall(VecGetSize(layout_template, &vector_size));
+    PetscCall(VecGetLocalSize(layout_template, &local_size));
+    PetscCall(VecGetOwnershipRange(layout_template,
+        &context->vector_begin, &context->vector_end));
+    PetscCheck(vector_size == global_size, comm, PETSC_ERR_ARG_SIZ,
+        "3D FD Vec global size does not equal mx*my*mz");
+
+    PetscCall(PetscTime(&phase_begin));
+    std::vector<PetscInt> local_sizes(context->ranks, 0);
+    PetscCallMPI(MPI_Allgather(&local_size, 1, MPIU_INT,
+        local_sizes.data(), 1, MPIU_INT, comm));
+    context->vector_counts.resize(context->ranks);
+    context->vector_displacements.resize(context->ranks);
+    PetscInt running = 0;
+    for (PetscMPIInt rank = 0; rank < context->ranks; ++rank)
+    {
+        PetscCall(PetscMPIIntCast(
+            local_sizes[rank], &context->vector_counts[rank]));
+        PetscCall(PetscMPIIntCast(
+            running, &context->vector_displacements[rank]));
+        running += local_sizes[rank];
+    }
+    PetscCheck(running == global_size &&
+        context->vector_begin ==
+            context->vector_displacements[context->rank] &&
+        context->vector_end - context->vector_begin == local_size,
+        comm, PETSC_ERR_ARG_INCOMP,
+        "3D FD requires a standard contiguous PETSc Vec ownership layout");
+    PetscMPIInt global_mpi_count = 0;
+    PetscCall(PetscMPIIntCast(global_size, &global_mpi_count));
+    (void)global_mpi_count;
+    context->gathered.assign(global_size, 0.0);
+    context->work_first.assign(global_size, 0.0);
+    context->work_second.assign(global_size, 0.0);
+    context->diagonal_inverse.resize(global_size);
+    for (PetscInt k = 0; k < context->z.size; ++k)
+        for (PetscInt j = 0; j < context->y.size; ++j)
+            for (PetscInt i = 0; i < context->x.size; ++i)
+            {
+                const PetscInt entry = i + context->x.size *
+                    (j + context->y.size * k);
+                const PetscReal denominator =
+                    context->weights[0] * context->x.eigenvalues[i] +
+                    context->weights[1] * context->y.eigenvalues[j] +
+                    context->weights[2] * context->z.eigenvalues[k];
+                PetscCheck(std::isfinite(denominator) && denominator > 0.0,
+                    comm, PETSC_ERR_FP,
+                    "3D FD diagonal denominator is not finite and positive");
+                context->diagonal_inverse[entry] = 1.0 / denominator;
+            }
+    PetscCall(PetscTime(&phase_end));
+    context->statistics.communication_plan_seconds = phase_end - phase_begin;
+
+    context->statistics.setup_calls = 1;
+    context->statistics.blas_threads = detected_blas_threads();
+    const std::size_t scalar_entries = context->x.eigenvectors.size() +
+        context->y.eigenvectors.size() + context->z.eigenvectors.size() +
+        context->gathered.size() + context->work_first.size() +
+        context->work_second.size();
+    const std::size_t real_entries = context->x.eigenvalues.size() +
+        context->y.eigenvalues.size() + context->z.eigenvalues.size() +
+        context->diagonal_inverse.size();
+    const std::size_t knot_entries = options.knots[0].size() +
+        options.knots[1].size() + options.knots[2].size();
+    context->statistics.estimated_memory_bytes =
+        static_cast<PetscLogDouble>(sizeof(*context) +
+            scalar_entries * sizeof(PetscScalar) +
+            real_entries * sizeof(PetscReal) +
+            knot_entries * sizeof(double) +
+            (context->vector_counts.size() +
+             context->vector_displacements.size()) * sizeof(PetscMPIInt));
+    PetscLogDouble setup_end = 0.0;
+    PetscCall(PetscTime(&setup_end));
+    context->statistics.setup_seconds = setup_end - setup_begin;
+    context->setup_complete = true;
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+PetscErrorCode apply_fast_diagonalization_3d(
+    FastDiagonalizationContext3D *context, Vec input, Vec output)
+{
+    PetscFunctionBeginUser;
+    PetscCheck(context != nullptr && input != nullptr && output != nullptr,
+        PETSC_COMM_SELF, PETSC_ERR_ARG_NULL,
+        "3D FD context and vectors must not be null");
+    PetscCheck(context->setup_complete,
+        PetscObjectComm(reinterpret_cast<PetscObject>(input)),
+        PETSC_ERR_ARG_WRONGSTATE, "3D FD context has not been set up");
+    PetscCheck(input != output, PETSC_COMM_SELF, PETSC_ERR_ARG_INCOMP,
+        "3D FD input and output vectors must not alias");
+    const MPI_Comm comm = context->communicator;
+    PetscInt input_begin = 0, input_end = 0, output_begin = 0, output_end = 0;
+    PetscCall(VecGetOwnershipRange(input, &input_begin, &input_end));
+    PetscCall(VecGetOwnershipRange(output, &output_begin, &output_end));
+    PetscCheck(input_begin == context->vector_begin &&
+        input_end == context->vector_end && output_begin == input_begin &&
+        output_end == input_end, comm, PETSC_ERR_ARG_INCOMP,
+        "3D FD input/output ownership differs from setup layout");
+
+    const PetscInt mx = context->x.size;
+    const PetscInt my = context->y.size;
+    const PetscInt mz = context->z.size;
+    const PetscInt xy = mx * my;
+    const PetscScalar *input_array = nullptr;
+    PetscScalar *output_array = nullptr;
+    PetscLogDouble total_begin = 0.0, begin = 0.0, end = 0.0;
+    PetscCall(PetscTime(&total_begin));
+    PetscCall(VecGetArrayRead(input, &input_array));
+    PetscCall(VecGetArray(output, &output_array));
+
+    PetscCall(PetscTime(&begin));
+    PetscCallMPI(MPI_Allgatherv(input_array,
+        context->vector_counts[context->rank], MPIU_SCALAR,
+        context->gathered.data(), context->vector_counts.data(),
+        context->vector_displacements.data(), MPIU_SCALAR, comm));
+    PetscCall(PetscTime(&end));
+    context->statistics.petsc_to_slab_seconds += end - begin;
+
+    PetscCall(PetscTime(&begin));
+    // Forward tensor transform: Ux^T, then Uy^T, then Uz^T. With x-fast
+    // column-major storage, the latter two are right multiplications by U.
+    PetscCall(gemm('T', 'N', mx, my * mz, mx,
+        context->x.eigenvectors.data(), mx, context->gathered.data(), mx,
+        context->work_first.data(), mx));
+    for (PetscInt k = 0; k < mz; ++k)
+        PetscCall(gemm('N', 'N', mx, my, my,
+            context->work_first.data() + static_cast<std::size_t>(xy) * k,
+            mx, context->y.eigenvectors.data(), my,
+            context->work_second.data() + static_cast<std::size_t>(xy) * k,
+            mx));
+    PetscCall(gemm('N', 'N', xy, mz, mz, context->work_second.data(), xy,
+        context->z.eigenvectors.data(), mz, context->work_first.data(), xy));
+    PetscCall(PetscTime(&end));
+    context->statistics.gemm_seconds += end - begin;
+
+    PetscCall(PetscTime(&begin));
+    for (std::size_t entry = 0; entry < context->work_first.size(); ++entry)
+        context->work_first[entry] *= context->diagonal_inverse[entry];
+    PetscCall(PetscTime(&end));
+    context->statistics.diagonal_scale_seconds += end - begin;
+
+    PetscCall(PetscTime(&begin));
+    // Backward tensor transform: Uz, Uy, Ux in the original coefficient
+    // ordering (right multiplication by transposes for z and y).
+    PetscCall(gemm('N', 'T', xy, mz, mz, context->work_first.data(), xy,
+        context->z.eigenvectors.data(), mz, context->work_second.data(), xy));
+    for (PetscInt k = 0; k < mz; ++k)
+        PetscCall(gemm('N', 'T', mx, my, my,
+            context->work_second.data() + static_cast<std::size_t>(xy) * k,
+            mx, context->y.eigenvectors.data(), my,
+            context->work_first.data() + static_cast<std::size_t>(xy) * k,
+            mx));
+    PetscCall(gemm('N', 'N', mx, my * mz, mx,
+        context->x.eigenvectors.data(), mx, context->work_first.data(), mx,
+        context->work_second.data(), mx));
+    PetscCall(PetscTime(&end));
+    context->statistics.gemm_seconds += end - begin;
+
+    PetscCall(PetscTime(&begin));
+    std::copy(context->work_second.begin() + context->vector_begin,
+        context->work_second.begin() + context->vector_end, output_array);
+    PetscCall(PetscTime(&end));
+    context->statistics.slab_to_petsc_seconds += end - begin;
+    PetscCall(VecRestoreArray(output, &output_array));
+    PetscCall(VecRestoreArrayRead(input, &input_array));
+    ++context->statistics.apply_calls;
+    context->statistics.apply_total_seconds += end - total_begin;
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+PetscLogDouble fast_diagonalization_apply_average_seconds(
+    const FastDiagonalizationContext3D &context) noexcept
+{
+    return context.statistics.apply_calls > 0 ?
+        context.statistics.apply_total_seconds /
+            static_cast<PetscLogDouble>(context.statistics.apply_calls) :
+        0.0;
+}
+
 } // namespace lor

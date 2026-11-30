@@ -148,8 +148,10 @@ struct LinearSolveResult
     PetscInt fd_blas_threads_max = -1;
     PetscReal fd_x_eigen_residual = 0.0;
     PetscReal fd_y_eigen_residual = 0.0;
+    PetscReal fd_z_eigen_residual = 0.0;
     PetscReal fd_x_mass_orthogonality_error = 0.0;
     PetscReal fd_y_mass_orthogonality_error = 0.0;
+    PetscReal fd_z_mass_orthogonality_error = 0.0;
 
     // Common physical residual ||F-Ku||_2 recomputed after convergence.
     PetscReal residual_norm = 0.0;
@@ -204,6 +206,11 @@ PetscErrorCode solve_with_lor(Mat stiffness, Mat lor_stiffness, Vec load,
 PetscErrorCode solve_with_fast_diagonalization(Mat stiffness, Vec load,
     LORPCMode mode,
     const FastDiagonalizationOptions2D &fd_options,
+    const SolverTolerances &tolerances, LinearSolveResult *result);
+
+PetscErrorCode solve_with_fast_diagonalization(Mat stiffness, Vec load,
+    LORPCMode mode,
+    const FastDiagonalizationOptions3D &fd_options,
     const SolverTolerances &tolerances, LinearSolveResult *result);
 
 PetscErrorCode destroy_linear_solve_result(LinearSolveResult *result);
