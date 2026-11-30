@@ -38,14 +38,16 @@ int positive_spans(const int degree, const std::vector<double> &knots)
 }
 
 PetscErrorCode create_aij(const MPI_Comm comm, const PetscInt rows,
-    const PetscInt columns, const PetscInt row_nonzero_estimate, Mat *matrix)
+    const PetscInt columns, const PetscInt row_nonzero_estimate, Mat *matrix,
+    const PetscInt local_rows = PETSC_DECIDE,
+    const PetscInt local_columns = PETSC_DECIDE)
 {
     PetscFunctionBeginUser;
     PetscCheck(matrix != nullptr, comm, PETSC_ERR_ARG_NULL,
         "Output matrix pointer must not be null");
     const PetscInt estimate = std::max<PetscInt>(1,
         std::min(columns, row_nonzero_estimate));
-    PetscCall(MatCreateAIJ(comm, PETSC_DECIDE, PETSC_DECIDE,
+    PetscCall(MatCreateAIJ(comm, local_rows, local_columns,
         rows, columns, estimate, nullptr, estimate, nullptr, matrix));
     PetscCall(MatSetOption(*matrix, MAT_IGNORE_ZERO_ENTRIES, PETSC_TRUE));
     PetscFunctionReturn(PETSC_SUCCESS);
@@ -130,10 +132,19 @@ std::vector<int> free_map_2d(const int nx, const int ny)
 }
 
 PetscErrorCode assemble_restriction(const MPI_Comm comm,
-    const std::vector<int> &free_map, const int free_size, Mat *restriction)
+    const std::vector<int> &free_map, const int free_size,
+    const PetscInt local_free_size, Mat *restriction)
 {
     PetscFunctionBeginUser;
-    PetscCall(create_aij(comm, free_map.size(), free_size, 1, restriction));
+    PetscCheck(local_free_size == PETSC_DECIDE || local_free_size >= 0,
+        comm, PETSC_ERR_ARG_OUTOFRANGE,
+        "Local free-space ownership must be PETSC_DECIDE or nonnegative");
+    // R has the automatically balanced full-space row layout consumed by D,
+    // but its free-space columns may follow the caller's pre-existing ID
+    // ownership.  MatMatMult and MatPtAP propagate this column layout through
+    // D*R, T*D*R, and finally (TDR)^T M_g (TDR).
+    PetscCall(create_aij(comm, free_map.size(), free_size, 1, restriction,
+        PETSC_DECIDE, local_free_size));
     PetscInt begin = 0;
     PetscInt end = 0;
     PetscCall(MatGetOwnershipRange(*restriction, &begin, &end));
@@ -697,7 +708,8 @@ PetscErrorCode assemble_derivative_greville_stiffness_1d(
         comm, degree, knots, &result->derivative));
     const auto free_map = free_map_1d(result->num_full_dofs);
     PetscCall(assemble_restriction(comm, free_map,
-        result->num_free_dofs, &result->restriction));
+        result->num_free_dofs, options.local_free_dofs,
+        &result->restriction));
     PetscCall(MatMatMult(result->derivative, result->restriction,
         MAT_INITIAL_MATRIX, PETSC_DEFAULT, &result->derivative_free));
     PetscCall(assemble_collocation_1d(comm, degree - 1,
@@ -806,7 +818,8 @@ PetscErrorCode assemble_derivative_greville_stiffness_2d(
     PetscCall(assemble_derivative_y_2d(comm, degree, knots_y,
         result->num_basis_x, &result->derivative_y));
     PetscCall(assemble_restriction(comm, free_map,
-        result->num_free_dofs, &result->restriction));
+        result->num_free_dofs, options.local_free_dofs,
+        &result->restriction));
     PetscCall(MatMatMult(result->derivative_x, result->restriction,
         MAT_INITIAL_MATRIX, PETSC_DEFAULT, &result->derivative_x_free));
     PetscCall(MatMatMult(result->derivative_y, result->restriction,

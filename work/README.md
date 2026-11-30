@@ -22,6 +22,10 @@
 | `run_derivative_greville_2d.sh` | 新 derivative-space Greville mass 二维单例 | 支持非正方形 `Ex,Ey` 与物理矩形 `Lx,Ly`；两套混合次数导数空间显式组装 |
 | `run_derivative_greville_1d_sweep.sh` | 新预条件器一维顺序扫描 | 默认 `p={2,3,4,6,8}`、`E={8,16,32,64,128}`，逐例释放后再运行下一例 |
 | `run_derivative_greville_2d_sweep.sh` | 新预条件器二维顺序扫描 | 默认规范中的 p/网格扫描并追加 `(4,7),(7,4)` stride 回归；共享互斥锁避免内存竞争 |
+| `run_eps_derivative_greville_condition_batch_2d.sh` | 新刚度预条件器二维谱条件数批次 | 每个 `(p,Ex,Ey)` 分进程、依次计算 `cond(P_DMG)` 与广义特征值问题 `K_s v=lambda P_DMG v` 的条件数；支持断点续跑、rank 规划和 TSV 汇总 |
+| `run_derivative_greville_solve_batch_2d.sh` | 新刚度预条件器二维大规模求解对比 | 关闭 EPS/SVD，严格顺序比较左 GMRES+内层 CG/GAMG 与右 FGMRES+内层 CG/GAMG；记录组装、AMG/外层 setup、内外求解、迭代、真实残差、L2 和内存；默认仅生成 manifest |
+| `run_direct_k_gmres_gamg_batch_2d.sh` | 不使用新 P 的高阶 K 对照批次 | 从上一批 manifest 逐例继承 p/n、MPI ranks、外层容差和 GAMG 参数，直接以 PCGAMG(K) 预条件左 GMRES；不组装新 P，顺序运行并可断点续跑 |
+| `make_derivative_greville_solve_comparison_excel.py` | 新 P 与直接 K-GAMG 求解结果工作簿 | 校验三种方法逐例使用相同 ranks/外层容差，生成综合对比、时间/迭代/残差透视表、原始明细和说明 |
 | `run_derivative_greville_benchmark_compare_2d.sh` | 原 assembled benchmark 的公平对比入口 | 在相同高阶问题、边界 lift、停止准则下顺序运行原 `lor_q1` 与新 `derivative_greville_mass`，每次同时记录无预条件解 |
 | `run_trunc_chol_gamg_tuning_2d.sh` | truncated-Cholesky + 左 GMRES + 内层 CG/GAMG 的四阶段调优 | 依次扫描内层 rtol、GAMG threshold、V-cycle level smoother 步数，再做 p/n 可迁移性扫描；默认只 dry-run |
 | `run_trunc_chol_gamg_rtol_p8_n1024_2d.sh` | `p=8,n=1024x1024` 的专用内层 rtol 扫描入口 | 复用四阶段调优器、使用独立 RUN_ID、默认只 dry-run，支持断点续跑 |

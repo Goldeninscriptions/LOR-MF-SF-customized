@@ -17,6 +17,11 @@ struct DerivativeGrevilleAssemblyOptions
     bool assemble_reference_stiffness = true;
     bool assemble_exact_derivative_masses = true;
     bool retain_intermediates = true;
+    // Local ownership of the original-space free columns of R.  PETSC_DECIDE
+    // preserves the standalone examples' balanced distribution.  Integrated
+    // callers set this to their existing algebraic ID/slab ownership so the
+    // final B^T M_g B has exactly the same layout as K_s.
+    PetscInt local_free_dofs = PETSC_DECIDE;
 };
 
 struct DerivativeGreville1DResult

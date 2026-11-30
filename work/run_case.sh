@@ -212,8 +212,8 @@ verify_tensor_identity=${VERIFY_TENSOR_IDENTITY:-false}
 trunc_chol_max_memory_bytes=${TRUNC_CHOL_MAX_MEMORY_BYTES:-68719476736}
 trunc_chol_boundary_protection=${TRUNC_CHOL_BOUNDARY_PROTECTION:-true}
 case "$preconditioner_matrix_source" in
-  lor_q1|truncated_cholesky_tensor) ;;
-  *) echo "PRECONDITIONER_MATRIX_SOURCE must be lor_q1 or truncated_cholesky_tensor" >&2; exit 2 ;;
+  lor_q1|truncated_cholesky_tensor|greville_mass_tensor|derivative_greville_mass) ;;
+  *) echo "PRECONDITIONER_MATRIX_SOURCE must be lor_q1, truncated_cholesky_tensor, greville_mass_tensor, or derivative_greville_mass" >&2; exit 2 ;;
 esac
 if [[ "$trunc_chol_k" != auto ]] && ! [[ "$trunc_chol_k" =~ ^[0-9]+$ ]]; then
   echo "TRUNC_CHOL_K must be auto or a nonnegative integer" >&2

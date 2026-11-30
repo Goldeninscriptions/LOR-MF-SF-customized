@@ -391,6 +391,11 @@ PetscErrorCode run_assembled_laplace_experiment(
             derivative_options.assemble_reference_stiffness = false;
             derivative_options.assemble_exact_derivative_masses = false;
             derivative_options.retain_intermediates = false;
+            // The new preconditioner is built through rectangular products.
+            // Pin the free columns of R to the already established slab/ID
+            // ownership so MatPtAP returns P with the same local layout as K.
+            derivative_options.local_free_dofs =
+                partition->num_owned_dofs();
             PetscCall(assemble_derivative_greville_stiffness_2d(
                 comm, patch.degree(0), patch.knots(0), patch.knots(1),
                 lengths[0], lengths[1], derivative_options,
