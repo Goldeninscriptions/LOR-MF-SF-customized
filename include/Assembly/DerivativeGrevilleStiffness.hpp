@@ -106,6 +106,23 @@ struct DerivativeGreville2DResult
     PetscInt nnz_collocation_y = 0;
 };
 
+// One-dimensional factors used by the 2D fast-diagonalization inverse.  Both
+// matrices act on the interior original coefficient indices 1,...,n-2:
+//   A = R^T D^T T_q^T M_g(q) T_q D R,
+//   B = R^T T_p^T M_g(p) T_p R.
+// Derivative-space rows are deliberately not restricted.
+struct DerivativeGrevilleFDFactors1D
+{
+    int degree = 0;
+    int num_full_dofs = 0;
+    int num_free_dofs = 0;
+    Mat derivative = nullptr; // A, stiffness-like five-matrix factor
+    Mat mass = nullptr;       // B, mass-like five-matrix factor
+    PetscLogDouble assembly_seconds = 0.0;
+    PetscInt nnz_derivative = 0;
+    PetscInt nnz_mass = 0;
+};
+
 // Public helpers encode the specification's degree and x-fast conventions.
 std::vector<double> derivative_space_knots(
     int degree, const std::vector<double> &original_knots);
@@ -126,10 +143,16 @@ PetscErrorCode assemble_derivative_greville_stiffness_2d(
     const DerivativeGrevilleAssemblyOptions &options,
     DerivativeGreville2DResult *result);
 
+PetscErrorCode assemble_derivative_greville_fd_factors_1d(
+    MPI_Comm comm, int degree, const std::vector<double> &knots,
+    DerivativeGrevilleFDFactors1D *result);
+
 PetscErrorCode destroy_derivative_greville_result(
     DerivativeGreville1DResult *result);
 PetscErrorCode destroy_derivative_greville_result(
     DerivativeGreville2DResult *result);
+PetscErrorCode destroy_derivative_greville_fd_factors(
+    DerivativeGrevilleFDFactors1D *result);
 
 } // namespace lor
 

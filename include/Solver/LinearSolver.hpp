@@ -2,6 +2,7 @@
 #define LOR_SOLVER_LINEAR_SOLVER_HPP
 
 #include "Assembly/PreconditionerSide.hpp"
+#include "Solver/FastDiagonalizationPC.hpp"
 
 #include <petscksp.h>
 
@@ -23,6 +24,7 @@ enum class LORPCMode
     right_fgmres_cg,
     right_fgmres_amg,
     right_fgmres_jacobi,
+    right_fgmres_fd,
     left_gmres_amg,
     left_gmres_jacobi,
     left_gmres_k_jacobi,
@@ -121,6 +123,31 @@ struct LinearSolveResult
     PetscReal amg_single_cycle_residual_ratio = 0.0;
     PetscLogDouble diagnostic_probe_cycle_time_seconds = 0.0;
 
+    // Fast-diagonalization diagnostics. These remain zero for every other
+    // mode. FD setup is performed once; each application reuses eigendata and
+    // work buffers and does not launch an inner Krylov method.
+    PetscLogDouble fd_1d_assembly_seconds = 0.0;
+    PetscLogDouble fd_eigendecomposition_seconds = 0.0;
+    PetscLogDouble fd_broadcast_seconds = 0.0;
+    PetscLogDouble fd_communication_plan_seconds = 0.0;
+    PetscLogDouble fd_setup_seconds = 0.0;
+    PetscInt fd_setup_calls = 0;
+    PetscInt fd_eigensolve_calls = 0;
+    PetscInt fd_apply_calls = 0;
+    PetscLogDouble fd_apply_total_seconds = 0.0;
+    PetscLogDouble fd_petsc_to_slab_seconds = 0.0;
+    PetscLogDouble fd_slab_transpose_seconds = 0.0;
+    PetscLogDouble fd_gemm_seconds = 0.0;
+    PetscLogDouble fd_diagonal_scale_seconds = 0.0;
+    PetscLogDouble fd_slab_to_petsc_seconds = 0.0;
+    PetscLogDouble fd_estimated_memory_bytes = 0.0;
+    PetscInt fd_blas_threads_min = -1;
+    PetscInt fd_blas_threads_max = -1;
+    PetscReal fd_x_eigen_residual = 0.0;
+    PetscReal fd_y_eigen_residual = 0.0;
+    PetscReal fd_x_mass_orthogonality_error = 0.0;
+    PetscReal fd_y_mass_orthogonality_error = 0.0;
+
     // Common physical residual ||F-Ku||_2 recomputed after convergence.
     PetscReal residual_norm = 0.0;
 
@@ -136,10 +163,9 @@ LORPCMode parse_lor_pc_mode(const std::string &name);
 const char *lor_pc_mode_name(LORPCMode mode) noexcept;
 PreconditionerSide lor_pc_mode_side(LORPCMode mode) noexcept;
 
-// Report whether the selected configuration needs an assembled K_LOR. The
-// direct K-Jacobi and K-GAMG reference modes operate only on stiffness. The
-// left/right one-apply Jacobi modes instead consume the selected assembled
-// P and apply its diagonal inverse without starting an inner Krylov solve.
+// Report whether the selected configuration needs an assembled 2D
+// preconditioner. Direct-K modes operate on stiffness and FD constructs only
+// reusable 1D factors; the other modes consume the selected assembled P.
 bool lor_pc_mode_uses_lor_matrix(LORPCMode mode) noexcept;
 
 // Parse and print the stable inner-preconditioner spellings shared by command
@@ -168,6 +194,12 @@ PetscErrorCode solve_with_lor(Mat stiffness, Mat lor_stiffness, Vec load,
     const FixedJacobiParameters &fixed_jacobi,
     const FixedAMGCycleParameters &fixed_amg_cycles,
     LinearSolveResult *result);
+
+// Distributed right-FGMRES using a PCSHELL that applies the exact FD inverse of
+// the derivative-space Greville five-matrix P without assembling global P.
+PetscErrorCode solve_with_fast_diagonalization(Mat stiffness, Vec load,
+    const FastDiagonalizationOptions2D &fd_options,
+    const SolverTolerances &tolerances, LinearSolveResult *result);
 
 PetscErrorCode destroy_linear_solve_result(LinearSolveResult *result);
 

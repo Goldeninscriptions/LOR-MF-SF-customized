@@ -151,6 +151,12 @@ case "$lor_pc" in
     outer_atol="1.0e-10"
     outer_dtol="1.0e4"
     ;;
+  right_fgmres_fd)
+    preconditioner_side="right"
+    outer_rtol="1.0e-10"
+    outer_atol="1.0e-10"
+    outer_dtol="1.0e4"
+    ;;
   left_gmres_amg)
     preconditioner_side="left"
     uses_amg_only=true
@@ -184,7 +190,7 @@ case "$lor_pc" in
     outer_dtol="1.0e4"
     ;;
   *)
-    echo "LOR_PC must be left_cg_lu, right_gmres_lu, left_gmres_cg, right_gmres_cg, right_fgmres_cg, right_fgmres_amg, right_fgmres_jacobi, left_gmres_amg, left_gmres_jacobi, left_gmres_k_jacobi, left_gmres_k_gamg, right_gmres_k_gamg, or left_gmres_fixed_jacobi" >&2
+    echo "LOR_PC must be left_cg_lu, right_gmres_lu, left_gmres_cg, right_gmres_cg, right_fgmres_cg, right_fgmres_amg, right_fgmres_jacobi, right_fgmres_fd, left_gmres_amg, left_gmres_jacobi, left_gmres_k_jacobi, left_gmres_k_gamg, right_gmres_k_gamg, or left_gmres_fixed_jacobi" >&2
     exit 2
     ;;
 esac
@@ -237,6 +243,12 @@ case "$preconditioner_matrix_source" in
   lor_q1|truncated_cholesky_tensor|greville_mass_tensor|derivative_greville_mass) ;;
   *) echo "PRECONDITIONER_MATRIX_SOURCE must be lor_q1, truncated_cholesky_tensor, greville_mass_tensor, or derivative_greville_mass" >&2; exit 2 ;;
 esac
+if [[ "$lor_pc" == right_fgmres_fd ]]; then
+  if [[ "$preconditioner_matrix_source" != derivative_greville_mass ]]; then
+    echo "right_fgmres_fd requires PRECONDITIONER_MATRIX_SOURCE=derivative_greville_mass" >&2
+    exit 2
+  fi
+fi
 if [[ "$trunc_chol_k" != auto ]] && ! [[ "$trunc_chol_k" =~ ^[0-9]+$ ]]; then
   echo "TRUNC_CHOL_K must be auto or a nonnegative integer" >&2
   exit 2

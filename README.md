@@ -83,6 +83,11 @@ Kronecker 刚度与装配的高阶 `K` 对照。内存上限默认 64 GiB；程�
 `KSPPREONLY+PCJACOBI`，明确使用 `diag(P)^{-1}`，不会使用高阶 `K` 的对角线。
 `left_gmres_amg` 使用同样的 selected-P 直接 GAMG，但外层改为左预条件普通 GMRES；
 结果仍会重算原系统真实残差并计算物理域 L² 误差。
+`right_fgmres_fd` 是二维导数空间 Greville five-matrix 预条件器的 Fast
+Diagonalization 精确逆作用。它只组装四个一维因子并缓存两个一维广义特征分解，
+不组装二维 `P`，每次 `PCSHELL` 应用使用四次 GEMM。当前分布式双 slab 版本支持
+多 rank、实数双精度、全 Dirichlet、`[0,1]^2` 参数域上的坐标对齐仿射
+矩形；不满足条件时明确拒绝运行。
 `-compute_unpreconditioned_solution false` 可只求预条件系统，同时继续计算该解的
 真实残差和物理域 L² 误差；默认仍为 `true`，兼容历史运行。
 
@@ -190,7 +195,7 @@ COMPUTE_CONDITION_NUMBER=false \
 
 位置参数 `LOR_PC` 接受 `left_cg_lu`、`right_gmres_lu`、`left_gmres_cg`、
 `right_gmres_cg`、`right_fgmres_cg`、`right_fgmres_amg`、
-`right_fgmres_jacobi`、`left_gmres_amg`、作为参考的 `left_gmres_k_jacobi`、
+`right_fgmres_jacobi`、`right_fgmres_fd`、`left_gmres_amg`、作为参考的 `left_gmres_k_jacobi`、
 `left_gmres_k_gamg`、`right_gmres_k_gamg` 和默认的
 `left_gmres_fixed_jacobi`。两个 K-GAMG 模式直接在高阶 K 上构造一次 AMG 层次，
 不组装 K_LOR；方向由名称唯一确定，结果仍会记录
@@ -198,6 +203,16 @@ COMPUTE_CONDITION_NUMBER=false \
 `run_case.sh` 末尾四个可选位置参数用于三个 `*_cg` 方案。
 每个方案只接收并记录自身有效的参数：LU 结果中没有 inner/fixed 字段，`*_cg` 没有
 fixed 字段，固定 Jacobi 也没有 inner CG 字段。
+
+FD 多 rank 单算例（rank 数不得超过任一方向自由度数，并显式使用 derivative
+Greville matrix source）：
+
+```bash
+PRECONDITIONER_MATRIX_SOURCE=derivative_greville_mass \
+COMPUTE_UNPRECONDITIONED_SOLUTION=false \
+./work/run_case.sh 4 work/input/square_2d.txt \
+  k_refine 3 16,16 greville right_fgmres_fd work/results/fd_p3_n16.log
+```
 
 方案 B 默认固定执行 `m=4, omega=2/3` 的 weighted Jacobi。单算例可用
 `FIXED_JACOBI_STEPS` 和 `FIXED_JACOBI_OMEGA` 覆盖；批处理直接编辑已暴露的方案块。

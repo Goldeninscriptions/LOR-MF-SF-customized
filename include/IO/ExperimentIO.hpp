@@ -231,6 +231,27 @@ struct ExperimentResults
     PetscReal amg_operator_complexity_lor_K = 0.0;
     PetscReal amg_single_cycle_residual_ratio_lor_K = 0.0;
     PetscLogDouble diagnostic_probe_cycle_time_lor_K = 0.0;
+    PetscLogDouble fd_1d_assembly_seconds = 0.0;
+    PetscLogDouble fd_eigendecomposition_seconds = 0.0;
+    PetscLogDouble fd_broadcast_seconds = 0.0;
+    PetscLogDouble fd_communication_plan_seconds = 0.0;
+    PetscLogDouble fd_setup_seconds = 0.0;
+    PetscInt fd_setup_calls = 0;
+    PetscInt fd_eigensolve_calls = 0;
+    PetscInt fd_apply_calls = 0;
+    PetscLogDouble fd_apply_total_seconds = 0.0;
+    PetscLogDouble fd_petsc_to_slab_seconds = 0.0;
+    PetscLogDouble fd_slab_transpose_seconds = 0.0;
+    PetscLogDouble fd_gemm_seconds = 0.0;
+    PetscLogDouble fd_diagonal_scale_seconds = 0.0;
+    PetscLogDouble fd_slab_to_petsc_seconds = 0.0;
+    PetscLogDouble fd_estimated_memory_bytes = 0.0;
+    PetscInt fd_blas_threads_min = -1;
+    PetscInt fd_blas_threads_max = -1;
+    PetscReal fd_x_eigen_residual = 0.0;
+    PetscReal fd_y_eigen_residual = 0.0;
+    PetscReal fd_x_mass_orthogonality_error = 0.0;
+    PetscReal fd_y_mass_orthogonality_error = 0.0;
     KSPConvergedReason reason_K = KSP_CONVERGED_ITERATING;
     KSPConvergedReason reason_lor_K = KSP_CONVERGED_ITERATING;
 

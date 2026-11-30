@@ -63,6 +63,7 @@ add_library(lor_petsc
   src/Assembly/DerivativeGrevilleStiffness.cpp
   src/Assembly/TruncatedCholeskyTensor.cpp
   src/Solver/GeneralizedConditionNumber.cpp
+  src/Solver/FastDiagonalizationPC.cpp
   src/Solver/GrevilleMassPC.cpp
   src/Solver/DistributedGrevilleMassPC.cpp
 )

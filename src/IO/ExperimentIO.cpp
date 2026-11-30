@@ -227,6 +227,7 @@ ExperimentOptions read_experiment_options(const int dimension)
     const bool uses_amg_only =
         options.lor_pc == LORPCMode::right_fgmres_amg ||
         options.lor_pc == LORPCMode::left_gmres_amg;
+    const bool uses_fd = options.lor_pc == LORPCMode::right_fgmres_fd;
     options.preconditioner_side = lor_pc_mode_side(options.lor_pc);
     if (side_set && parse_preconditioner_side(side) !=
         options.preconditioner_side)
@@ -265,7 +266,24 @@ ExperimentOptions read_experiment_options(const int dimension)
         throw std::invalid_argument(
             "K-GAMG modes do not support -compute_condition_number true; "
             "use physical residual and L2 error diagnostics");
-    const bool uses_direct_k = !lor_pc_mode_uses_lor_matrix(options.lor_pc);
+    const bool uses_direct_k =
+        !lor_pc_mode_uses_lor_matrix(options.lor_pc) && !uses_fd;
+    if (uses_fd && options.preconditioner_matrix_source !=
+            PreconditionerMatrixSource::derivative_greville_mass)
+        throw std::invalid_argument(
+            "right_fgmres_fd requires -preconditioner_matrix_source "
+            "derivative_greville_mass");
+    if (uses_fd && !options.compute_solution)
+        throw std::invalid_argument(
+            "right_fgmres_fd requires -compute_solution true");
+    if (uses_fd && options.compute_condition_number)
+        throw std::invalid_argument(
+            "right_fgmres_fd does not assemble 2D P for SVD diagnostics");
+    if (uses_fd && options.compute_spectral_condition_number &&
+        options.spectral_condition_target != SpectralConditionTarget::stiffness)
+        throw std::invalid_argument(
+            "right_fgmres_fd supports only spectral target k because its "
+            "production path does not assemble 2D P");
     if (options.preconditioner_matrix_source ==
             PreconditionerMatrixSource::truncated_cholesky_tensor &&
         uses_direct_k)
@@ -764,20 +782,26 @@ void write_experiment_results(const std::string &filename,
         "cg" :
         ((results.lor_pc == LORPCMode::right_fgmres_cg ||
           results.lor_pc == LORPCMode::right_fgmres_amg ||
-          results.lor_pc == LORPCMode::right_fgmres_jacobi) ?
+          results.lor_pc == LORPCMode::right_fgmres_jacobi ||
+          results.lor_pc == LORPCMode::right_fgmres_fd) ?
             "fgmres" : "gmres");
-    const char *inverse_application =
-        (results.lor_pc == LORPCMode::left_cg_lu ||
-         results.lor_pc == LORPCMode::right_gmres_lu) ? "lu" :
-        ((results.lor_pc == LORPCMode::right_fgmres_amg ||
-          results.lor_pc == LORPCMode::left_gmres_amg) ? "amg" :
-         ((results.lor_pc == LORPCMode::right_fgmres_jacobi ||
-           results.lor_pc == LORPCMode::left_gmres_jacobi) ? "jacobi" :
-         (uses_inner_cg ?
-            (results.inner_pc == InnerPCMode::jacobi ?
-                "cg_jacobi" : "cg_gamg") :
-            (results.lor_pc == LORPCMode::left_gmres_fixed_jacobi ?
-                "fixed_jacobi" : "direct_K_pc"))));
+    const char *inverse_application = "direct_K_pc";
+    if (results.lor_pc == LORPCMode::right_fgmres_fd)
+        inverse_application = "fd";
+    else if (results.lor_pc == LORPCMode::left_cg_lu ||
+             results.lor_pc == LORPCMode::right_gmres_lu)
+        inverse_application = "lu";
+    else if (results.lor_pc == LORPCMode::right_fgmres_amg ||
+             results.lor_pc == LORPCMode::left_gmres_amg)
+        inverse_application = "amg";
+    else if (results.lor_pc == LORPCMode::right_fgmres_jacobi ||
+             results.lor_pc == LORPCMode::left_gmres_jacobi)
+        inverse_application = "jacobi";
+    else if (uses_inner_cg)
+        inverse_application = results.inner_pc == InnerPCMode::jacobi ?
+            "cg_jacobi" : "cg_gamg";
+    else if (results.lor_pc == LORPCMode::left_gmres_fixed_jacobi)
+        inverse_application = "fixed_jacobi";
     output << "outer_ksp_type = " << outer_ksp_type << '\n'
            << "inverse_application_mode = " << inverse_application << '\n';
     if (!results.computed_condition_number)
@@ -1001,6 +1025,78 @@ void write_experiment_results(const std::string &filename,
                    << ") = " << results.inner_iterations_lor_K << '\n'
                    << "fixed_jacobi_time_seconds(" << solve_label
                    << ") = " << results.inner_solve_time_lor_K << '\n';
+        }
+        else if (results.lor_pc == LORPCMode::right_fgmres_fd)
+        {
+            const double average = results.fd_apply_calls > 0 ?
+                results.fd_apply_total_seconds /
+                    static_cast<double>(results.fd_apply_calls) : 0.0;
+            output << "inner_iterations_status = not_applicable\n"
+                   << "inner_cg_iterations_status = not_applicable\n"
+                   << "fd_1d_assembly_seconds = "
+                   << results.fd_1d_assembly_seconds << '\n'
+                   << "fd_eigendecomposition_seconds = "
+                   << results.fd_eigendecomposition_seconds << '\n'
+                   << "fd_broadcast_seconds = "
+                   << results.fd_broadcast_seconds << '\n'
+                   << "fd_communication_plan_seconds = "
+                   << results.fd_communication_plan_seconds << '\n'
+                   << "fd_setup_seconds = " << results.fd_setup_seconds << '\n'
+                   << "fd_setup_calls = " << results.fd_setup_calls << '\n'
+                   << "fd_eigensolve_calls = "
+                   << results.fd_eigensolve_calls << '\n'
+                   << "fd_apply_calls = " << results.fd_apply_calls << '\n'
+                   << "fd_apply_total_seconds = "
+                   << results.fd_apply_total_seconds << '\n'
+                   << "fd_apply_average_seconds = " << average << '\n'
+                   << "fd_PETSc_to_slab_seconds = "
+                   << results.fd_petsc_to_slab_seconds << '\n'
+                   << "fd_slab_transpose_seconds = "
+                   << results.fd_slab_transpose_seconds << '\n'
+                   << "fd_gemm_seconds = " << results.fd_gemm_seconds << '\n'
+                   << "fd_diag_scale_seconds = "
+                   << results.fd_diagonal_scale_seconds << '\n'
+                   << "fd_slab_to_PETSc_seconds = "
+                   << results.fd_slab_to_petsc_seconds << '\n'
+                   << "fd_estimated_memory_bytes = "
+                   << results.fd_estimated_memory_bytes << '\n'
+                   << "fd_blas_threads_per_rank_min = "
+                   << results.fd_blas_threads_min << '\n'
+                   << "fd_blas_threads_per_rank_max = "
+                   << results.fd_blas_threads_max << '\n'
+                   << "fd_x_eigen_residual = "
+                   << results.fd_x_eigen_residual << '\n'
+                   << "fd_y_eigen_residual = "
+                   << results.fd_y_eigen_residual << '\n'
+                   << "fd_x_mass_orthogonality_error = "
+                   << results.fd_x_mass_orthogonality_error << '\n'
+                   << "fd_y_mass_orthogonality_error = "
+                   << results.fd_y_mass_orthogonality_error << '\n'
+                   // Stable specification names; *_seconds keys above are
+                   // retained for existing result parsers.
+                   << "fd_1d_build_time = "
+                   << results.fd_1d_assembly_seconds << '\n'
+                   << "fd_eigensolve_time = "
+                   << results.fd_eigendecomposition_seconds << '\n'
+                   << "fd_broadcast_time = "
+                   << results.fd_broadcast_seconds << '\n'
+                   << "fd_communication_plan_time = "
+                   << results.fd_communication_plan_seconds << '\n'
+                   << "fd_setup_time = " << results.fd_setup_seconds << '\n'
+                   << "fd_apply_total_time = "
+                   << results.fd_apply_total_seconds << '\n'
+                   << "fd_apply_avg_time = " << average << '\n'
+                   << "fd_PETSc_to_slab_time = "
+                   << results.fd_petsc_to_slab_seconds << '\n'
+                   << "fd_slab_transpose_time = "
+                   << results.fd_slab_transpose_seconds << '\n'
+                   << "fd_gemm_time = " << results.fd_gemm_seconds << '\n'
+                   << "fd_diag_scale_time = "
+                   << results.fd_diagonal_scale_seconds << '\n'
+                   << "fd_slab_to_PETSc_time = "
+                   << results.fd_slab_to_petsc_seconds << '\n'
+                   << "fd_memory_bytes_per_rank_max = "
+                   << results.fd_estimated_memory_bytes << '\n';
         }
     }
     if (results.computed_l2_error)

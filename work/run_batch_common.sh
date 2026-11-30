@@ -52,8 +52,8 @@ eps_max_it=${eps_max_it:-${EPS_MAX_IT:-100000}}
 eps_ncv=${eps_ncv:-${EPS_NCV:-100}}
 
 case "$preconditioner_matrix_source" in
-  lor_q1|truncated_cholesky_tensor) ;;
-  *) echo "preconditioner_matrix_source must be lor_q1 or truncated_cholesky_tensor" >&2; exit 2 ;;
+  lor_q1|truncated_cholesky_tensor|derivative_greville_mass) ;;
+  *) echo "preconditioner_matrix_source must be lor_q1, truncated_cholesky_tensor, or derivative_greville_mass" >&2; exit 2 ;;
 esac
 if [[ "$trunc_chol_k" != auto ]] && ! [[ "$trunc_chol_k" =~ ^[0-9]+$ ]]; then
   echo "trunc_chol_k must be auto or a nonnegative integer" >&2
@@ -138,6 +138,15 @@ case "$lor_pc" in
     scheme_settings="outer_rtol=$outer_rtol,outer_atol=$outer_atol,outer_dtol=$outer_dtol,outer_max_it=$outer_max_it,amg_only_on_P"
     setting_tag="amg_only"
     ;;
+  right_fgmres_fd)
+    preconditioner_side="right"
+    outer_rtol=${outer_rtol:-${OUTER_RTOL:-1.0e-10}}
+    outer_atol=${outer_atol:-${OUTER_ATOL:-1.0e-10}}
+    outer_dtol=${outer_dtol:-${OUTER_DTOL:-1.0e4}}
+    outer_max_it=${outer_max_it:-${OUTER_MAX_IT:-10000}}
+    scheme_settings="outer_rtol=$outer_rtol,outer_atol=$outer_atol,outer_dtol=$outer_dtol,outer_max_it=$outer_max_it,distributed_two_slab_fd"
+    setting_tag="fd"
+    ;;
   left_gmres_k_jacobi)
     preconditioner_side="left"
     outer_rtol=${outer_rtol:-${OUTER_RTOL:-1.0e-10}}
@@ -170,6 +179,17 @@ case "$lor_pc" in
     exit 2
     ;;
 esac
+if [[ "$lor_pc" == right_fgmres_fd ]]; then
+  [[ "$preconditioner_matrix_source" == derivative_greville_mass ]] || {
+    echo "right_fgmres_fd requires preconditioner_matrix_source=derivative_greville_mass" >&2; exit 2;
+  }
+  [[ "$compute_solution" == true ]] || {
+    echo "right_fgmres_fd requires compute_solution=true" >&2; exit 2;
+  }
+  [[ "$compute_condition_number" == false ]] || {
+    echo "right_fgmres_fd does not assemble 2D P for SVD diagnostics" >&2; exit 2;
+  }
+fi
 if [[ "$compute_condition_number" == "true" && "$lor_pc" == *_k_gamg ]]; then
   echo "compute_condition_number=true is not supported for K-GAMG modes" >&2
   exit 2

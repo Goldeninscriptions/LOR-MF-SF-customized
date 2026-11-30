@@ -228,6 +228,8 @@ PetscErrorCode run_assembled_laplace_experiment(
 
     const bool uses_preconditioner_matrix =
         lor_pc_mode_uses_lor_matrix(options.lor_pc);
+    const bool uses_fast_diagonalization =
+        options.lor_pc == LORPCMode::right_fgmres_fd;
     const bool uses_lor_matrix = uses_preconditioner_matrix &&
         options.preconditioner_matrix_source ==
             PreconditionerMatrixSource::lor_q1;
@@ -372,6 +374,7 @@ PetscErrorCode run_assembled_laplace_experiment(
             DistributedGrevillePCMode::tensor_transpose;
     }
     DerivativeGreville2DResult derivative_greville;
+    FastDiagonalizationOptions2D fd_options;
     if (uses_preconditioner_matrix &&
         options.preconditioner_matrix_source ==
             PreconditionerMatrixSource::derivative_greville_mass)
@@ -404,6 +407,52 @@ PetscErrorCode run_assembled_laplace_experiment(
         else
             SETERRQ(comm, PETSC_ERR_SUP,
                 "derivative_greville_mass assembled integration is 2D only");
+    }
+    if (uses_fast_diagonalization)
+    {
+        if constexpr (Dim == 2)
+        {
+            // FD reshapes every algebraic Vec as an mx-by-my column-major
+            // matrix. Validate the actual reduced ID map rather than assuming
+            // that full-space x-fast numbering survived boundary elimination.
+            const auto shape = patch.basis_shape();
+            int expected_free_id = 0;
+            for (int j = 0; j < shape[1]; ++j)
+                for (int i = 0; i < shape[0]; ++i)
+                {
+                    const int id = ID_map.get_ID(
+                        ordering.global_index({i, j}));
+                    const bool boundary = i == 0 || i + 1 == shape[0] ||
+                        j == 0 || j + 1 == shape[1];
+                    PetscCheck(boundary ? id == -1 : id == expected_free_id,
+                        comm, PETSC_ERR_SUP,
+                        "right_fgmres_fd requires full-boundary Dirichlet "
+                        "elimination and x-fast free IDs");
+                    if (!boundary)
+                        ++expected_free_id;
+                }
+            PetscCheck(expected_free_id == ID_map.num_free_dofs(), comm,
+                PETSC_ERR_SUP,
+                "right_fgmres_fd free-ID count is incompatible with a "
+                "tensor-product interior");
+            std::array<double, 2> lengths{};
+            try
+            {
+                lengths = axis_aligned_rectangle_lengths(patch);
+            }
+            catch (const std::exception &error)
+            {
+                SETERRQ(comm, PETSC_ERR_ARG_WRONG, "%s", error.what());
+            }
+            fd_options.degree = patch.degree(0);
+            fd_options.knots[0] = patch.knots(0);
+            fd_options.knots[1] = patch.knots(1);
+            fd_options.length_x = lengths[0];
+            fd_options.length_y = lengths[1];
+        }
+        else
+            SETERRQ(comm, PETSC_ERR_SUP,
+                "right_fgmres_fd supports only 2D");
     }
     PetscLogDouble preconditioner_construction_time = 0.0;
     if (uses_preconditioner_matrix)
@@ -450,12 +499,17 @@ PetscErrorCode run_assembled_laplace_experiment(
             PetscCall(solve_unpreconditioned(high_stiffness.matrix,
                 high_load.vector, options.lor_pc, options.tolerances,
                 &original_solve));
-        PetscCall(solve_with_lor(high_stiffness.matrix,
-            preconditioner_matrix, high_load.vector, options.lor_pc,
-            options.inner_pc,
-            options.tolerances, options.fixed_jacobi,
-            options.fixed_amg_cycles,
-            &preconditioned_solve));
+        if (uses_fast_diagonalization)
+            PetscCall(solve_with_fast_diagonalization(
+                high_stiffness.matrix, high_load.vector, fd_options,
+                options.tolerances, &preconditioned_solve));
+        else
+            PetscCall(solve_with_lor(high_stiffness.matrix,
+                preconditioner_matrix, high_load.vector, options.lor_pc,
+                options.inner_pc,
+                options.tolerances, options.fixed_jacobi,
+                options.fixed_amg_cycles,
+                &preconditioned_solve));
     }
 
     // Optionally build the richer error quadrature and integrate both retained
@@ -729,6 +783,44 @@ PetscErrorCode run_assembled_laplace_experiment(
             preconditioned_solve.amg_single_cycle_residual_ratio;
         results.diagnostic_probe_cycle_time_lor_K =
             preconditioned_solve.diagnostic_probe_cycle_time_seconds;
+        results.fd_1d_assembly_seconds =
+            preconditioned_solve.fd_1d_assembly_seconds;
+        results.fd_eigendecomposition_seconds =
+            preconditioned_solve.fd_eigendecomposition_seconds;
+        results.fd_broadcast_seconds =
+            preconditioned_solve.fd_broadcast_seconds;
+        results.fd_communication_plan_seconds =
+            preconditioned_solve.fd_communication_plan_seconds;
+        results.fd_setup_seconds = preconditioned_solve.fd_setup_seconds;
+        results.fd_setup_calls = preconditioned_solve.fd_setup_calls;
+        results.fd_eigensolve_calls =
+            preconditioned_solve.fd_eigensolve_calls;
+        results.fd_apply_calls = preconditioned_solve.fd_apply_calls;
+        results.fd_apply_total_seconds =
+            preconditioned_solve.fd_apply_total_seconds;
+        results.fd_petsc_to_slab_seconds =
+            preconditioned_solve.fd_petsc_to_slab_seconds;
+        results.fd_slab_transpose_seconds =
+            preconditioned_solve.fd_slab_transpose_seconds;
+        results.fd_gemm_seconds = preconditioned_solve.fd_gemm_seconds;
+        results.fd_diagonal_scale_seconds =
+            preconditioned_solve.fd_diagonal_scale_seconds;
+        results.fd_slab_to_petsc_seconds =
+            preconditioned_solve.fd_slab_to_petsc_seconds;
+        results.fd_estimated_memory_bytes =
+            preconditioned_solve.fd_estimated_memory_bytes;
+        results.fd_blas_threads_min =
+            preconditioned_solve.fd_blas_threads_min;
+        results.fd_blas_threads_max =
+            preconditioned_solve.fd_blas_threads_max;
+        results.fd_x_eigen_residual =
+            preconditioned_solve.fd_x_eigen_residual;
+        results.fd_y_eigen_residual =
+            preconditioned_solve.fd_y_eigen_residual;
+        results.fd_x_mass_orthogonality_error =
+            preconditioned_solve.fd_x_mass_orthogonality_error;
+        results.fd_y_mass_orthogonality_error =
+            preconditioned_solve.fd_y_mass_orthogonality_error;
         results.reason_lor_K = preconditioned_solve.reason;
     }
     if (options.compute_l2_error)
@@ -926,6 +1018,10 @@ PetscErrorCode run_assembled_laplace_experiment(
                 results.allocation_calls_lor,
                 results.estimated_minimum_bytes_lor / (1024.0 * 1024.0),
                 results.memory_bytes_lor / (1024.0 * 1024.0)));
+        else if (uses_fast_diagonalization)
+            PetscCall(PetscPrintf(comm,
+                "  P storage: no assembled 2D P; FD eigendata/workspace=%.3f MiB\n",
+                results.fd_estimated_memory_bytes / (1024.0 * 1024.0)));
         else
             PetscCall(PetscPrintf(comm,
                 "  P storage: not assembled for direct-K mode\n"));
@@ -1070,6 +1166,19 @@ PetscErrorCode run_assembled_laplace_experiment(
                     static_cast<double>(
                         results.preconditioner_setup_time_lor_K),
                     static_cast<double>(results.inner_solve_time_lor_K)));
+            else if (options.lor_pc == LORPCMode::right_fgmres_fd)
+                PetscCall(PetscPrintf(comm,
+                    "  FD inverse: setup_calls=%" PetscInt_FMT
+                    ", applications=%" PetscInt_FMT
+                    ", 1D_assembly=%.6e s, eigensolve=%.6e s, "
+                    "setup=%.6e s, apply_total=%.6e s, memory=%.3f MiB\n",
+                    results.fd_setup_calls, results.fd_apply_calls,
+                    static_cast<double>(results.fd_1d_assembly_seconds),
+                    static_cast<double>(
+                        results.fd_eigendecomposition_seconds),
+                    static_cast<double>(results.fd_setup_seconds),
+                    static_cast<double>(results.fd_apply_total_seconds),
+                    results.fd_estimated_memory_bytes / (1024.0 * 1024.0)));
             else if (options.lor_pc == LORPCMode::left_cg_lu ||
                      options.lor_pc == LORPCMode::right_gmres_lu)
                 PetscCall(PetscPrintf(comm,

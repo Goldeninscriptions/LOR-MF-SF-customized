@@ -83,7 +83,7 @@ mpirun -n 4 ./build/assembled_driver \
 - `-lor_points greville|demko`；
 - `-preconditioner_matrix_source lor_q1|truncated_cholesky_tensor|greville_mass_tensor|derivative_greville_mass`；最后一项是本轮显式二维导数空间 Greville mass 刚度预条件器，仅接受同次数 `p>=2` 的坐标对齐仿射矩形；
 - `-lor_pc` 选择完整求解方案：`left_cg_lu|right_gmres_lu|left_gmres_cg|`
-  `right_gmres_cg|right_fgmres_cg|left_gmres_k_jacobi|`
+  `right_gmres_cg|right_fgmres_cg|right_fgmres_fd|left_gmres_k_jacobi|`
   `left_gmres_k_gamg|right_gmres_k_gamg|left_gmres_fixed_jacobi`；默认最后一项；
 - 预条件方向由方案名称唯一确定；`preconditioner_side` 只作为结果元数据；
 - `-inner_pc jacobi|gamg` 及 `-inner_*` 仅属于三个 `*_cg` 方案；
@@ -93,6 +93,8 @@ mpirun -n 4 ./build/assembled_driver \
 - `left_cg_lu`/`right_gmres_lu` 使用精确 LOR LU；
 - `left_gmres_cg`/`right_gmres_cg` 是原标准 GMRES 对照；
 - `right_fgmres_cg` 是方案 A1，允许变化的容差控制内层 CG；
+- `right_fgmres_fd` 以分布式双 slab Fast Diagonalization 精确应用
+  `derivative_greville_mass` 的逆；它不启动内层 KSP，也不组装二维 `P`；
 - `left_gmres_k_jacobi` 直接以 `diag(K)` 作为左预条件子，是不使用 LOR 的参考组；
 - `left_gmres_k_gamg`/`right_gmres_k_gamg` 直接在 K 上构造 PETSc GAMG，分别作为
   左、右预条件参考组，并跳过 K_LOR 组装；

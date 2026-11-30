@@ -882,6 +882,91 @@ PetscErrorCode assemble_derivative_greville_stiffness_2d(
     PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+PetscErrorCode assemble_derivative_greville_fd_factors_1d(
+    const MPI_Comm comm, const int degree,
+    const std::vector<double> &knots,
+    DerivativeGrevilleFDFactors1D *result)
+{
+    PetscFunctionBeginUser;
+    PetscCheck(result != nullptr, comm, PETSC_ERR_ARG_NULL,
+        "FD 1D factor result must not be null");
+    PetscCheck(result->derivative == nullptr && result->mass == nullptr,
+        comm, PETSC_ERR_ARG_WRONGSTATE,
+        "FD 1D factor result already owns matrices");
+
+    std::vector<double> derivative_knots;
+    std::vector<double> derivative_points;
+    std::vector<double> original_points;
+    try
+    {
+        result->degree = degree;
+        result->num_full_dofs = basis_count(degree, knots);
+        result->num_free_dofs = result->num_full_dofs - 2;
+        derivative_knots = derivative_space_knots(degree, knots);
+        derivative_points = strict_greville_points(
+            degree - 1, derivative_knots);
+        original_points = strict_greville_points(degree, knots);
+    }
+    catch (const std::exception &error)
+    {
+        SETERRQ(comm, PETSC_ERR_ARG_WRONG, "%s", error.what());
+    }
+    PetscCheck(result->num_free_dofs > 0, comm, PETSC_ERR_ARG_SIZ,
+        "FD endpoint restriction leaves no interior coefficient");
+
+    Mat difference = nullptr;
+    Mat restriction = nullptr;
+    Mat difference_free = nullptr;
+    Mat derivative_collocation = nullptr;
+    Mat derivative_mass = nullptr;
+    Mat sampled_derivative = nullptr;
+    Mat value_collocation = nullptr;
+    Mat value_mass = nullptr;
+    Mat sampled_value = nullptr;
+
+    PetscCallMPI(MPI_Barrier(comm));
+    PetscLogDouble start = 0.0;
+    PetscCall(PetscTime(&start));
+    PetscCall(assemble_derivative_1d(comm, degree, knots, &difference));
+    const auto free_map = free_map_1d(result->num_full_dofs);
+    PetscCall(assemble_restriction(comm, free_map, result->num_free_dofs,
+        PETSC_DECIDE, &restriction));
+    PetscCall(MatMatMult(difference, restriction, MAT_INITIAL_MATRIX,
+        PETSC_DEFAULT, &difference_free));
+
+    PetscCall(assemble_collocation_1d(comm, degree - 1,
+        derivative_knots, derivative_points, &derivative_collocation));
+    PetscCall(assemble_p1_mass(
+        comm, derivative_points, 1.0, &derivative_mass));
+    PetscCall(MatMatMult(derivative_collocation, difference_free,
+        MAT_INITIAL_MATRIX, PETSC_DEFAULT, &sampled_derivative));
+    PetscCall(form_ptap(derivative_mass, sampled_derivative,
+        &result->derivative));
+
+    // The value factor uses the original degree-p space and its own Greville
+    // grid. Only its original coefficient columns are endpoint restricted.
+    PetscCall(assemble_collocation_1d(
+        comm, degree, knots, original_points, &value_collocation));
+    PetscCall(assemble_p1_mass(comm, original_points, 1.0, &value_mass));
+    PetscCall(MatMatMult(value_collocation, restriction, MAT_INITIAL_MATRIX,
+        PETSC_DEFAULT, &sampled_value));
+    PetscCall(form_ptap(value_mass, sampled_value, &result->mass));
+    PetscCall(maximum_elapsed(comm, start, &result->assembly_seconds));
+    result->nnz_derivative = matrix_nonzeros(result->derivative);
+    result->nnz_mass = matrix_nonzeros(result->mass);
+
+    PetscCall(MatDestroy(&sampled_value));
+    PetscCall(MatDestroy(&value_mass));
+    PetscCall(MatDestroy(&value_collocation));
+    PetscCall(MatDestroy(&sampled_derivative));
+    PetscCall(MatDestroy(&derivative_mass));
+    PetscCall(MatDestroy(&derivative_collocation));
+    PetscCall(MatDestroy(&difference_free));
+    PetscCall(MatDestroy(&restriction));
+    PetscCall(MatDestroy(&difference));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 PetscErrorCode destroy_derivative_greville_result(
     DerivativeGreville1DResult *result)
 {
@@ -903,6 +988,17 @@ PetscErrorCode destroy_derivative_greville_result(
     PetscCall(destroy_2d_intermediates(*result));
     PetscCall(MatDestroy(&result->preconditioner));
     PetscCall(MatDestroy(&result->stiffness));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+PetscErrorCode destroy_derivative_greville_fd_factors(
+    DerivativeGrevilleFDFactors1D *result)
+{
+    PetscFunctionBeginUser;
+    if (result == nullptr)
+        PetscFunctionReturn(PETSC_SUCCESS);
+    PetscCall(MatDestroy(&result->derivative));
+    PetscCall(MatDestroy(&result->mass));
     PetscFunctionReturn(PETSC_SUCCESS);
 }
 

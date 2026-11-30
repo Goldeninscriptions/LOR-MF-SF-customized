@@ -366,11 +366,14 @@ REFINEMENT = p_refine | h_refine | k_refine
 LOR_POINTS = greville | demko
 LOR_PC = left_cg_lu | right_gmres_lu | left_gmres_cg |
          right_gmres_cg | right_fgmres_cg | right_fgmres_amg |
-         right_fgmres_jacobi | left_gmres_amg | left_gmres_k_jacobi |
+         right_fgmres_jacobi | right_fgmres_fd | left_gmres_amg | left_gmres_k_jacobi |
          left_gmres_k_gamg | right_gmres_k_gamg |
          left_gmres_fixed_jacobi
 INNER_PC = jacobi | gamg  # 仅用于三个 *_cg 方案
 ```
+
+`right_fgmres_fd` 使用分布式双 slab FD；MPI rank 必须不超过两个方向的
+自由度数。实现和用户运行命令见 `FD_DISTRIBUTED_MPI_DESIGN.md`。
 
 ## 批处理
 

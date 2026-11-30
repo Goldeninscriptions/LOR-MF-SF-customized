@@ -49,6 +49,13 @@ add_executable(derivative_greville_validation
   derivative_greville_validation.cpp)
 target_link_libraries(derivative_greville_validation PRIVATE lor_petsc)
 
+add_executable(fast_diagonalization_validation
+  fast_diagonalization_validation.cpp)
+target_link_libraries(fast_diagonalization_validation PRIVATE lor_petsc)
+add_executable(fast_diagonalization_mpi_validation
+  fast_diagonalization_mpi_validation.cpp)
+target_link_libraries(fast_diagonalization_mpi_validation PRIVATE lor_petsc)
+
 enable_testing()
 add_test(NAME truncated_cholesky_1d COMMAND truncated_cholesky_1d_test)
 add_test(NAME greville_mass_preconditioner
@@ -114,6 +121,56 @@ add_test(NAME derivative_greville_1d_p2
 add_test(NAME derivative_greville_2d_rectangular
   COMMAND $<TARGET_FILE:derivative_greville_validation>
           -validation_case 2d_rectangular)
+add_test(NAME fast_diagonalization
+  COMMAND $<TARGET_FILE:fast_diagonalization_validation>)
+foreach(np 2 4 8)
+  add_test(NAME fast_diagonalization_mpi_np${np}
+    COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n ${np}
+            $<TARGET_FILE:fast_diagonalization_mpi_validation>
+            -p 3 -ex 8 -ey 12 -lx 2 -ly 1)
+endforeach()
+add_test(NAME fast_diagonalization_mpi_p2
+  COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 2
+          $<TARGET_FILE:fast_diagonalization_mpi_validation>
+          -p 2 -ex 8 -ey 12 -lx 2 -ly 1)
+add_test(NAME fast_diagonalization_mpi_reversed_rectangle
+  COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 4
+          $<TARGET_FILE:fast_diagonalization_mpi_validation>
+          -p 5 -ex 9 -ey 7 -lx 1 -ly 2.5)
+add_test(NAME fast_diagonalization_reject_empty_slabs
+  COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 8
+          $<TARGET_FILE:fast_diagonalization_mpi_validation>
+          -p 2 -ex 4 -ey 4)
+set_tests_properties(fast_diagonalization_reject_empty_slabs
+  PROPERTIES WILL_FAIL TRUE)
+add_test(NAME fast_diagonalization_reject_p1
+  COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 2
+          $<TARGET_FILE:fast_diagonalization_mpi_validation>
+          -p 1 -ex 8 -ey 12)
+set_tests_properties(fast_diagonalization_reject_p1
+  PROPERTIES WILL_FAIL TRUE)
+add_test(NAME fast_diagonalization_reject_curved_geometry
+  COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 2 $<TARGET_FILE:assembled_driver>
+          -geometry ${CMAKE_CURRENT_LIST_DIR}/../work/input/curved_quadrilateral_2d.txt
+          -refinement k_refine -p 3 -n 4,4 -lor_points greville
+          -lor_pc right_fgmres_fd -preconditioner_side right
+          -preconditioner_matrix_source derivative_greville_mass
+          -compute_solution true -compute_unpreconditioned_solution false
+          -compute_l2_error false -compute_condition_number false
+          -compute_spectral_condition_number false
+          -output ${CMAKE_CURRENT_BINARY_DIR}/fd_curved_reject.log)
+set_tests_properties(fast_diagonalization_reject_curved_geometry
+  PROPERTIES WILL_FAIL TRUE)
+add_test(NAME fast_diagonalization_solver_integration
+  COMMAND bash
+          ${CMAKE_CURRENT_LIST_DIR}/fast_diagonalization_integration_test.sh
+          $<TARGET_FILE:assembled_driver> ${LOR_MPIEXEC_EXECUTABLE}
+          ${CMAKE_CURRENT_LIST_DIR}/..)
 set_tests_properties(
   derivative_greville_1d_p2 derivative_greville_2d_rectangular
+  fast_diagonalization fast_diagonalization_mpi_np2
+  fast_diagonalization_mpi_np4 fast_diagonalization_mpi_np8
+  fast_diagonalization_mpi_p2
+  fast_diagonalization_mpi_reversed_rectangle
+  fast_diagonalization_solver_integration
   PROPERTIES TIMEOUT 120)
