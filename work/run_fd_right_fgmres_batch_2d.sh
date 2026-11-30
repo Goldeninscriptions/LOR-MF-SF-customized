@@ -124,7 +124,9 @@ export MKL_DYNAMIC=${MKL_DYNAMIC:-FALSE}
 mpi_launcher=${MPIEXEC:-mpirun}
 command -v "$mpi_launcher" >/dev/null 2>&1 || die "MPI launcher not found: $mpi_launcher"
 available_cpus=unknown
-if command -v nproc >/dev/null 2>&1; then available_cpus=$(nproc); fi
+if command -v nproc >/dev/null 2>&1; then
+    available_cpus=$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc)
+fi
 cpu_affinity=unknown
 if command -v taskset >/dev/null 2>&1; then
   cpu_affinity=$(taskset -pc $$ 2>/dev/null | sed 's/^[^:]*: *//' || true)
