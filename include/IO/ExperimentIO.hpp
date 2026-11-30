@@ -17,7 +17,8 @@ enum class PreconditionerMatrixSource
     lor_q1,
     truncated_cholesky_tensor,
     greville_mass_tensor,
-    derivative_greville_mass
+    derivative_greville_mass,
+    high_order_stiffness_tensor
 };
 
 enum class SpectralConditionTarget

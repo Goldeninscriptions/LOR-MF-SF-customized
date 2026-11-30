@@ -64,6 +64,57 @@ left_output="$test_dir/fd-solver-left-np2.log"
 awk -v x="$(value "$left_output" relative_true_residual)" \
   'BEGIN {exit !(x < 1.0e-8)}'
 
+# The high-order K tensor factors must make FD an essentially exact inverse of
+# the independently assembled 2D stiffness on the affine rectangle.
+k_fd_output="$test_dir/fd-solver-high-order-k-np2.log"
+"$mpiexec" -n 2 "$driver" \
+  -geometry "$project_dir/work/input/square_2d.txt" \
+  -refinement k_refine -p 3 -n 8,12 -lor_points greville \
+  -lor_pc left_gmres_k_fd -preconditioner_side left \
+  -preconditioner_matrix_source high_order_stiffness_tensor \
+  -compute_solution true -compute_unpreconditioned_solution false \
+  -compute_l2_error true -compute_condition_number false \
+  -compute_spectral_condition_number false \
+  -outer_rtol 1e-10 -outer_atol 1e-12 -outer_max_it 10000 \
+  -output "$k_fd_output"
+[[ "$(value "$k_fd_output" lor_pc)" == left_gmres_k_fd ]]
+[[ "$(value "$k_fd_output" preconditioner_side)" == left ]]
+[[ "$(value "$k_fd_output" preconditioner_matrix_source)" == \
+    high_order_stiffness_tensor ]]
+[[ "$(value "$k_fd_output" outer_ksp_type)" == gmres ]]
+[[ "$(value "$k_fd_output" inverse_application_mode)" == k_fd ]]
+[[ "$(value "$k_fd_output" 'assembled(K_LOR)')" == false ]]
+[[ "$(value "$k_fd_output" fd_setup_calls)" == 1 ]]
+(( $(value "$k_fd_output" outer_iterations) <= 2 ))
+(( $(value "$k_fd_output" ksp_reason) > 0 ))
+awk -v x="$(value "$k_fd_output" relative_true_residual)" \
+  'BEGIN {exit !(x < 1.0e-8)}'
+
+right_k_fd_output="$test_dir/fd-solver-high-order-k-right-np2.log"
+"$mpiexec" -n 2 "$driver" \
+  -geometry "$project_dir/work/input/square_2d.txt" \
+  -refinement k_refine -p 3 -n 8,12 -lor_points greville \
+  -lor_pc right_fgmres_k_fd -preconditioner_side right \
+  -preconditioner_matrix_source high_order_stiffness_tensor \
+  -compute_solution true -compute_unpreconditioned_solution false \
+  -compute_l2_error true -compute_condition_number false \
+  -compute_spectral_condition_number false \
+  -outer_rtol 1e-10 -outer_atol 1e-12 -outer_max_it 10000 \
+  -output "$right_k_fd_output"
+[[ "$(value "$right_k_fd_output" lor_pc)" == right_fgmres_k_fd ]]
+[[ "$(value "$right_k_fd_output" preconditioner_side)" == right ]]
+[[ "$(value "$right_k_fd_output" outer_ksp_type)" == fgmres ]]
+[[ "$(value "$right_k_fd_output" inverse_application_mode)" == k_fd ]]
+[[ "$(value "$right_k_fd_output" 'assembled(K_LOR)')" == false ]]
+(( $(value "$right_k_fd_output" outer_iterations) <= 2 ))
+(( $(value "$right_k_fd_output" ksp_reason) > 0 ))
+awk -v x="$(value "$right_k_fd_output" relative_true_residual)" \
+  'BEGIN {exit !(x < 1.0e-8)}'
+awk -v left="$(value "$k_fd_output" l2_error)" \
+    -v right="$(value "$right_k_fd_output" l2_error)" \
+  'BEGIN {scale=(left>right?left:right); if (scale<1.0) scale=1.0;
+          exit !(sqrt((left-right)*(left-right))/scale < 1.0e-12)}'
+
 # Same operator/accuracy gate with the existing direct K-GAMG baseline. This
 # intentionally compares true residuals, not iteration-count equality.
 baseline="$test_dir/k-gamg.log"

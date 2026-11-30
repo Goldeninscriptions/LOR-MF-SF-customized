@@ -302,7 +302,9 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
     // must not attempt FD setup or require FD options.
     const bool use_fd = apply_preconditioner &&
         (mode == LORPCMode::right_fgmres_fd ||
-         mode == LORPCMode::left_gmres_fd);
+         mode == LORPCMode::left_gmres_fd ||
+         mode == LORPCMode::left_gmres_k_fd ||
+         mode == LORPCMode::right_fgmres_k_fd);
     const bool use_fixed_jacobi =
         mode == LORPCMode::left_gmres_fixed_jacobi;
     const bool use_k_jacobi =
@@ -316,7 +318,8 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
         (mode == LORPCMode::right_fgmres_cg ||
          mode == LORPCMode::right_fgmres_amg ||
          mode == LORPCMode::right_fgmres_jacobi ||
-         mode == LORPCMode::right_fgmres_fd);
+         mode == LORPCMode::right_fgmres_fd ||
+         mode == LORPCMode::right_fgmres_k_fd);
     const bool use_gmres = mode != LORPCMode::left_cg_lu;
     const PreconditionerSide side = lor_pc_mode_side(mode);
     PetscCheck(fixed_jacobi.steps > 0, comm, PETSC_ERR_ARG_OUTOFRANGE,
@@ -739,6 +742,10 @@ LORPCMode parse_lor_pc_mode(const std::string &name)
         return LORPCMode::right_fgmres_fd;
     if (name == "left_gmres_fd")
         return LORPCMode::left_gmres_fd;
+    if (name == "left_gmres_k_fd")
+        return LORPCMode::left_gmres_k_fd;
+    if (name == "right_fgmres_k_fd")
+        return LORPCMode::right_fgmres_k_fd;
     if (name == "left_gmres_amg")
         return LORPCMode::left_gmres_amg;
     if (name == "left_gmres_jacobi")
@@ -755,6 +762,7 @@ LORPCMode parse_lor_pc_mode(const std::string &name)
         "lor_pc must be left_cg_lu, right_gmres_lu, left_gmres_cg, "
         "right_gmres_cg, right_fgmres_cg, right_fgmres_amg, "
         "right_fgmres_jacobi, right_fgmres_fd, left_gmres_fd, "
+        "left_gmres_k_fd, right_fgmres_k_fd, "
         "left_gmres_amg, "
         "left_gmres_jacobi, "
         "left_gmres_k_jacobi, "
@@ -785,6 +793,10 @@ const char *lor_pc_mode_name(const LORPCMode mode) noexcept
             return "right_fgmres_fd";
         case LORPCMode::left_gmres_fd:
             return "left_gmres_fd";
+        case LORPCMode::left_gmres_k_fd:
+            return "left_gmres_k_fd";
+        case LORPCMode::right_fgmres_k_fd:
+            return "right_fgmres_k_fd";
         case LORPCMode::left_gmres_amg:
             return "left_gmres_amg";
         case LORPCMode::left_gmres_jacobi:
@@ -811,6 +823,7 @@ PreconditionerSide lor_pc_mode_side(const LORPCMode mode) noexcept
         mode == LORPCMode::right_fgmres_amg ||
         mode == LORPCMode::right_fgmres_jacobi ||
         mode == LORPCMode::right_fgmres_fd ||
+        mode == LORPCMode::right_fgmres_k_fd ||
         mode == LORPCMode::right_gmres_k_gamg ?
         PreconditionerSide::right : PreconditionerSide::left;
 }
@@ -822,7 +835,9 @@ bool lor_pc_mode_uses_lor_matrix(const LORPCMode mode) noexcept
         mode != LORPCMode::left_gmres_k_gamg &&
         mode != LORPCMode::right_gmres_k_gamg &&
         mode != LORPCMode::right_fgmres_fd &&
-        mode != LORPCMode::left_gmres_fd;
+        mode != LORPCMode::left_gmres_fd &&
+        mode != LORPCMode::left_gmres_k_fd &&
+        mode != LORPCMode::right_fgmres_k_fd;
 }
 
 // Translate the user-facing low-order solver choice into a typed mode.
@@ -889,8 +904,10 @@ PetscErrorCode solve_with_fast_diagonalization(Mat stiffness, Vec load,
     const MPI_Comm comm = PetscObjectComm(
         reinterpret_cast<PetscObject>(stiffness));
     PetscCheck(mode == LORPCMode::right_fgmres_fd ||
-        mode == LORPCMode::left_gmres_fd, comm, PETSC_ERR_ARG_WRONG,
-        "Fast diagonalization requires left_gmres_fd or right_fgmres_fd");
+        mode == LORPCMode::left_gmres_fd ||
+        mode == LORPCMode::left_gmres_k_fd ||
+        mode == LORPCMode::right_fgmres_k_fd, comm, PETSC_ERR_ARG_WRONG,
+        "Fast diagonalization requires a supported FD solver mode");
     const FixedJacobiParameters unused_fixed_jacobi;
     const FixedAMGCycleParameters unused_fixed_amg_cycles;
     return solve(stiffness, nullptr, load, mode, true,

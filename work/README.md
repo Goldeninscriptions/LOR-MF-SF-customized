@@ -26,8 +26,11 @@
 | `run_derivative_greville_solve_batch_2d.sh` | 新刚度预条件器二维大规模求解对比 | 关闭 EPS/SVD，严格顺序比较左 GMRES+内层 CG/GAMG 与右 FGMRES+内层 CG/GAMG；记录组装、AMG/外层 setup、内外求解、迭代、真实残差、L2 和内存；默认仅生成 manifest |
 | `run_fd_right_fgmres_batch_2d.sh` | Right FGMRES + FD 二维完整批次 | 固定 45 组 `p=3..7,n=4..1024` 与指定 rank 映射，顺序执行、断点续跑并生成完整状态/性能汇总；默认仅 dry-run |
 | `run_fd_left_gmres_batch_2d.sh` | Left GMRES + FD 二维完整批次 | 与右 FD 批次共享 rank、续跑和汇总实现，仅切换为左预条件普通 GMRES；默认仅 dry-run |
+| `run_fd_high_order_k_gmres_batch_2d.sh` | 无新 P 的高阶 K-FD 二维完整批次 | 直接从高阶一维质量/刚度张量因子构造精确 K-FD，左 GMRES，复用相同 45 组 rank/续跑/汇总实现 |
+| `run_fd_high_order_k_right_fgmres_batch_2d.sh` | 右 FGMRES + 高阶 K-FD 二维完整批次 | 与左 K-FD 使用相同张量因子、45 组配置和结果字段，仅切换为右预条件 FGMRES |
 | `FD_RIGHT_FGMRES_BATCH_GUIDE.md` | Right FGMRES + FD 批处理说明 | 运行与筛选、线程和 CPU affinity 检查、输出结构及断点续跑方法 |
 | `FD_LEFT_GMRES_BATCH_GUIDE.md` | Left GMRES + FD 批处理说明 | 左 FD 模式、运行命令、局部补跑和默认输出目录 |
+| `FD_HIGH_ORDER_K_BATCH_GUIDE.md` | 高阶 K-FD 批处理说明 | 张量公式、适用范围、运行命令及输出目录 |
 | `run_direct_k_gmres_gamg_batch_2d.sh` | 不使用新 P 的高阶 K 对照批次 | 从上一批 manifest 逐例继承 p/n、MPI ranks、外层容差和 GAMG 参数，直接以 PCGAMG(K) 预条件左 GMRES；不组装新 P，顺序运行并可断点续跑 |
 | `run_dmg_amg_cycle_diagnostic_p7_n256_2d.sh` | 新 P 的固定 GAMG-cycle 诊断 | 固定 `p=7,n=256²`，顺序运行右 FGMRES + 1/2/3次残差校正V-cycle；记录层次DOF/nnz、复杂度、cycle时间、单cycle残差衰减，并保留 PETSc log/ksp/info 输出 |
 | `make_derivative_greville_solve_comparison_excel.py` | 新 P 与直接 K-GAMG 求解结果工作簿 | 校验三种方法逐例使用相同 ranks/外层容差，生成综合对比、时间/迭代/残差透视表、原始明细和说明 |

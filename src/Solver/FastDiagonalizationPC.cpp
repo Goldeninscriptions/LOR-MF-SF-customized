@@ -1,5 +1,6 @@
 #include "Solver/FastDiagonalizationPC.hpp"
 
+#include "Assembly/BandedMassCholesky1D.hpp"
 #include "Assembly/DerivativeGrevilleStiffness.hpp"
 
 #include <petscblaslapack.h>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <stdexcept>
 
 namespace lor
 {
@@ -62,6 +64,18 @@ PetscErrorCode matrix_to_column_major(
     PetscCall(MatDenseRestoreArrayRead(dense_matrix, &values));
     PetscCall(MatDestroy(&dense_matrix));
     PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+std::vector<PetscScalar> sparse_to_column_major(
+    const SparseMatrix1D &matrix)
+{
+    const PetscInt size = matrix.size();
+    std::vector<PetscScalar> dense(
+        static_cast<std::size_t>(size) * size, 0.0);
+    for (PetscInt row = 0; row < size; ++row)
+        for (const auto &[column, value] : matrix.rows[row])
+            dense[row + size * column] = value;
+    return dense;
 }
 
 PetscErrorCode gemm(const char transpose_first,
@@ -223,7 +237,9 @@ PetscErrorCode solve_generalized_eigenproblem(
 }
 
 PetscErrorCode build_eigensystem(const int degree,
-    const std::vector<double> &knots, const PetscReal tolerance,
+    const std::vector<double> &knots,
+    const FastDiagonalizationOperatorSource operator_source,
+    const PetscReal tolerance,
     const bool retain_operators,
     FastDiagonalizationEigensystem1D *system,
     PetscLogDouble *assembly_seconds,
@@ -233,15 +249,41 @@ PetscErrorCode build_eigensystem(const int degree,
     PetscLogDouble build_begin = 0.0;
     PetscLogDouble build_end = 0.0;
     PetscCall(PetscTime(&build_begin));
-    DerivativeGrevilleFDFactors1D factors;
-    PetscCall(assemble_derivative_greville_fd_factors_1d(
-        PETSC_COMM_SELF, degree, knots, &factors));
-    system->size = factors.num_free_dofs;
     std::vector<PetscScalar> derivative;
     std::vector<PetscScalar> mass;
-    PetscCall(matrix_to_column_major(factors.derivative, &derivative));
-    PetscCall(matrix_to_column_major(factors.mass, &mass));
-    PetscCall(destroy_derivative_greville_fd_factors(&factors));
+    if (operator_source ==
+        FastDiagonalizationOperatorSource::derivative_greville_mass)
+    {
+        DerivativeGrevilleFDFactors1D factors;
+        PetscCall(assemble_derivative_greville_fd_factors_1d(
+            PETSC_COMM_SELF, degree, knots, &factors));
+        system->size = factors.num_free_dofs;
+        PetscCall(matrix_to_column_major(factors.derivative, &derivative));
+        PetscCall(matrix_to_column_major(factors.mass, &mass));
+        PetscCall(destroy_derivative_greville_fd_factors(&factors));
+    }
+    else
+    {
+        try
+        {
+            const SparseMatrix1D stiffness =
+                assemble_bspline_stiffness_1d(degree, knots);
+            const SparseMatrix1D value_mass =
+                assemble_bspline_mass_1d(degree, knots, true);
+            if (stiffness.size() != value_mass.size() ||
+                stiffness.size() <= 0)
+                throw std::runtime_error(
+                    "High-order FD 1D factors have incompatible sizes");
+            system->size = stiffness.size();
+            derivative = sparse_to_column_major(stiffness);
+            mass = sparse_to_column_major(value_mass);
+        }
+        catch (const std::exception &error)
+        {
+            SETERRQ(PETSC_COMM_SELF, PETSC_ERR_ARG_WRONG,
+                "High-order FD factor assembly failed: %s", error.what());
+        }
+    }
     system->derivative_symmetry_error =
         relative_symmetry_error(derivative, system->size);
     system->mass_symmetry_error =
@@ -554,6 +596,7 @@ PetscErrorCode setup_impl(const MPI_Comm comm,
     if (context->rank == 0)
     {
         root_error = build_eigensystem(options.degree, options.knots[0],
+            options.operator_source,
             options.validation_tolerance, options.retain_1d_operators,
             &context->x, &context->statistics.assembly_1d_seconds,
             &context->statistics.eigendecomposition_seconds);
@@ -561,6 +604,7 @@ PetscErrorCode setup_impl(const MPI_Comm comm,
         {
             context->statistics.eigensolve_calls = 1;
             root_error = build_eigensystem(options.degree, options.knots[1],
+                options.operator_source,
                 options.validation_tolerance, options.retain_1d_operators,
                 &context->y, &context->statistics.assembly_1d_seconds,
                 &context->statistics.eigendecomposition_seconds);

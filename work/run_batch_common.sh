@@ -52,8 +52,8 @@ eps_max_it=${eps_max_it:-${EPS_MAX_IT:-100000}}
 eps_ncv=${eps_ncv:-${EPS_NCV:-100}}
 
 case "$preconditioner_matrix_source" in
-  lor_q1|truncated_cholesky_tensor|derivative_greville_mass) ;;
-  *) echo "preconditioner_matrix_source must be lor_q1, truncated_cholesky_tensor, or derivative_greville_mass" >&2; exit 2 ;;
+  lor_q1|truncated_cholesky_tensor|derivative_greville_mass|high_order_stiffness_tensor) ;;
+  *) echo "preconditioner_matrix_source must be lor_q1, truncated_cholesky_tensor, derivative_greville_mass, or high_order_stiffness_tensor" >&2; exit 2 ;;
 esac
 if [[ "$trunc_chol_k" != auto ]] && ! [[ "$trunc_chol_k" =~ ^[0-9]+$ ]]; then
   echo "trunc_chol_k must be auto or a nonnegative integer" >&2
@@ -138,7 +138,7 @@ case "$lor_pc" in
     scheme_settings="outer_rtol=$outer_rtol,outer_atol=$outer_atol,outer_dtol=$outer_dtol,outer_max_it=$outer_max_it,amg_only_on_P"
     setting_tag="amg_only"
     ;;
-  right_fgmres_fd|left_gmres_fd)
+  right_fgmres_fd|left_gmres_fd|left_gmres_k_fd|right_fgmres_k_fd)
     [[ "$lor_pc" == left_* ]] && preconditioner_side="left" || preconditioner_side="right"
     outer_rtol=${outer_rtol:-${OUTER_RTOL:-1.0e-10}}
     outer_atol=${outer_atol:-${OUTER_ATOL:-1.0e-10}}
@@ -188,6 +188,17 @@ if [[ "$lor_pc" == right_fgmres_fd || "$lor_pc" == left_gmres_fd ]]; then
   }
   [[ "$compute_condition_number" == false ]] || {
     echo "$lor_pc does not assemble 2D P for SVD diagnostics" >&2; exit 2;
+  }
+fi
+if [[ "$lor_pc" == left_gmres_k_fd || "$lor_pc" == right_fgmres_k_fd ]]; then
+  [[ "$preconditioner_matrix_source" == high_order_stiffness_tensor ]] || {
+    echo "$lor_pc requires preconditioner_matrix_source=high_order_stiffness_tensor" >&2; exit 2;
+  }
+  [[ "$compute_solution" == true ]] || {
+    echo "$lor_pc requires compute_solution=true" >&2; exit 2;
+  }
+  [[ "$compute_condition_number" == false ]] || {
+    echo "$lor_pc does not assemble a separate P for SVD diagnostics" >&2; exit 2;
   }
 fi
 if [[ "$compute_condition_number" == "true" && "$lor_pc" == *_k_gamg ]]; then

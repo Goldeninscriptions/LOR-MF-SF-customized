@@ -45,10 +45,12 @@ PreconditionerMatrixSource parse_preconditioner_matrix_source(
         return PreconditionerMatrixSource::greville_mass_tensor;
     if (name == "derivative_greville_mass")
         return PreconditionerMatrixSource::derivative_greville_mass;
+    if (name == "high_order_stiffness_tensor")
+        return PreconditionerMatrixSource::high_order_stiffness_tensor;
     throw std::invalid_argument(
         "-preconditioner_matrix_source must be lor_q1, "
-        "truncated_cholesky_tensor, greville_mass_tensor, or "
-        "derivative_greville_mass");
+        "truncated_cholesky_tensor, greville_mass_tensor, "
+        "derivative_greville_mass, or high_order_stiffness_tensor");
 }
 
 const char *preconditioner_matrix_source_name(
@@ -64,6 +66,8 @@ const char *preconditioner_matrix_source_name(
         return "greville_mass_tensor";
     case PreconditionerMatrixSource::derivative_greville_mass:
         return "derivative_greville_mass";
+    case PreconditionerMatrixSource::high_order_stiffness_tensor:
+        return "high_order_stiffness_tensor";
     }
     return "unknown";
 }
@@ -228,7 +232,12 @@ ExperimentOptions read_experiment_options(const int dimension)
         options.lor_pc == LORPCMode::right_fgmres_amg ||
         options.lor_pc == LORPCMode::left_gmres_amg;
     const bool uses_fd = options.lor_pc == LORPCMode::right_fgmres_fd ||
-        options.lor_pc == LORPCMode::left_gmres_fd;
+        options.lor_pc == LORPCMode::left_gmres_fd ||
+        options.lor_pc == LORPCMode::left_gmres_k_fd ||
+        options.lor_pc == LORPCMode::right_fgmres_k_fd;
+    const bool uses_high_order_fd =
+        options.lor_pc == LORPCMode::left_gmres_k_fd ||
+        options.lor_pc == LORPCMode::right_fgmres_k_fd;
     options.preconditioner_side = lor_pc_mode_side(options.lor_pc);
     if (side_set && parse_preconditioner_side(side) !=
         options.preconditioner_side)
@@ -269,11 +278,22 @@ ExperimentOptions read_experiment_options(const int dimension)
             "use physical residual and L2 error diagnostics");
     const bool uses_direct_k =
         !lor_pc_mode_uses_lor_matrix(options.lor_pc) && !uses_fd;
-    if (uses_fd && options.preconditioner_matrix_source !=
+    if (uses_fd && !uses_high_order_fd &&
+        options.preconditioner_matrix_source !=
             PreconditionerMatrixSource::derivative_greville_mass)
         throw std::invalid_argument(
             "FD modes require -preconditioner_matrix_source "
             "derivative_greville_mass");
+    if (uses_high_order_fd && options.preconditioner_matrix_source !=
+            PreconditionerMatrixSource::high_order_stiffness_tensor)
+        throw std::invalid_argument(
+            "high-order K-FD modes require -preconditioner_matrix_source "
+            "high_order_stiffness_tensor");
+    if (!uses_high_order_fd && options.preconditioner_matrix_source ==
+            PreconditionerMatrixSource::high_order_stiffness_tensor)
+        throw std::invalid_argument(
+            "-preconditioner_matrix_source high_order_stiffness_tensor "
+            "requires a high-order K-FD lor_pc mode");
     if (uses_fd && !options.compute_solution)
         throw std::invalid_argument(
             "FD modes require -compute_solution true");
@@ -769,7 +789,10 @@ void write_experiment_results(const std::string &filename,
     const bool left =
         results.preconditioner_side == PreconditionerSide::left;
     const char *ideal_operator =
-        results.lor_pc == LORPCMode::left_gmres_k_jacobi ?
+        (results.lor_pc == LORPCMode::left_gmres_k_fd ||
+         results.lor_pc == LORPCMode::right_fgmres_k_fd) ?
+        "K_FD^{-1}K" :
+        (results.lor_pc == LORPCMode::left_gmres_k_jacobi ?
         "D_K^{-1}K" :
         (results.preconditioner_matrix_source ==
             PreconditionerMatrixSource::truncated_cholesky_tensor ?
@@ -777,19 +800,25 @@ void write_experiment_results(const std::string &filename,
         (results.preconditioner_matrix_source ==
             PreconditionerMatrixSource::derivative_greville_mass ?
             (left ? "P_DMG^{-1}K" : "KP_DMG^{-1}") :
-            (left ? "K_LOR^{-1}K" : "KK_LOR^{-1}")));
+            (left ? "K_LOR^{-1}K" : "KK_LOR^{-1}"))));
     const char *solve_label = lor_pc_mode_name(results.lor_pc);
     const char *outer_ksp_type = results.lor_pc == LORPCMode::left_cg_lu ?
         "cg" :
         ((results.lor_pc == LORPCMode::right_fgmres_cg ||
           results.lor_pc == LORPCMode::right_fgmres_amg ||
           results.lor_pc == LORPCMode::right_fgmres_jacobi ||
-          results.lor_pc == LORPCMode::right_fgmres_fd) ?
+          results.lor_pc == LORPCMode::right_fgmres_fd ||
+          results.lor_pc == LORPCMode::right_fgmres_k_fd) ?
             "fgmres" : "gmres");
     const char *inverse_application = "direct_K_pc";
     if (results.lor_pc == LORPCMode::right_fgmres_fd ||
-        results.lor_pc == LORPCMode::left_gmres_fd)
-        inverse_application = "fd";
+        results.lor_pc == LORPCMode::left_gmres_fd ||
+        results.lor_pc == LORPCMode::left_gmres_k_fd ||
+        results.lor_pc == LORPCMode::right_fgmres_k_fd)
+        inverse_application =
+            (results.lor_pc == LORPCMode::left_gmres_k_fd ||
+             results.lor_pc == LORPCMode::right_fgmres_k_fd) ?
+            "k_fd" : "fd";
     else if (results.lor_pc == LORPCMode::left_cg_lu ||
              results.lor_pc == LORPCMode::right_gmres_lu)
         inverse_application = "lu";
@@ -1029,7 +1058,9 @@ void write_experiment_results(const std::string &filename,
                    << ") = " << results.inner_solve_time_lor_K << '\n';
         }
         else if (results.lor_pc == LORPCMode::right_fgmres_fd ||
-                 results.lor_pc == LORPCMode::left_gmres_fd)
+                 results.lor_pc == LORPCMode::left_gmres_fd ||
+                 results.lor_pc == LORPCMode::left_gmres_k_fd ||
+                 results.lor_pc == LORPCMode::right_fgmres_k_fd)
         {
             const double average = results.fd_apply_calls > 0 ?
                 results.fd_apply_total_seconds /

@@ -26,6 +26,8 @@ enum class LORPCMode
     right_fgmres_jacobi,
     right_fgmres_fd,
     left_gmres_fd,
+    left_gmres_k_fd,
+    right_fgmres_k_fd,
     left_gmres_amg,
     left_gmres_jacobi,
     left_gmres_k_jacobi,

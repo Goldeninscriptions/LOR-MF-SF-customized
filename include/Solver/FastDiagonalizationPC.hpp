@@ -9,6 +9,12 @@
 namespace lor
 {
 
+enum class FastDiagonalizationOperatorSource
+{
+    derivative_greville_mass,
+    high_order_stiffness
+};
+
 // Configuration for the exact inverse action of the assembled derivative-
 // space Greville five-matrix preconditioner. Knot vectors use [0,1].
 struct FastDiagonalizationOptions2D
@@ -17,6 +23,8 @@ struct FastDiagonalizationOptions2D
     std::array<std::vector<double>, 2> knots;
     double length_x = 1.0;
     double length_y = 1.0;
+    FastDiagonalizationOperatorSource operator_source =
+        FastDiagonalizationOperatorSource::derivative_greville_mass;
     PetscReal validation_tolerance = 1.0e-9;
     bool retain_1d_operators = false; // Validation only; false in production.
 };

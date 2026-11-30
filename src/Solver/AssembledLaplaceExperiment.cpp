@@ -230,7 +230,9 @@ PetscErrorCode run_assembled_laplace_experiment(
         lor_pc_mode_uses_lor_matrix(options.lor_pc);
     const bool uses_fast_diagonalization =
         options.lor_pc == LORPCMode::right_fgmres_fd ||
-        options.lor_pc == LORPCMode::left_gmres_fd;
+        options.lor_pc == LORPCMode::left_gmres_fd ||
+        options.lor_pc == LORPCMode::left_gmres_k_fd ||
+        options.lor_pc == LORPCMode::right_fgmres_k_fd;
     const bool uses_lor_matrix = uses_preconditioner_matrix &&
         options.preconditioner_matrix_source ==
             PreconditionerMatrixSource::lor_q1;
@@ -450,6 +452,11 @@ PetscErrorCode run_assembled_laplace_experiment(
             fd_options.knots[1] = patch.knots(1);
             fd_options.length_x = lengths[0];
             fd_options.length_y = lengths[1];
+            fd_options.operator_source =
+                (options.lor_pc == LORPCMode::left_gmres_k_fd ||
+                 options.lor_pc == LORPCMode::right_fgmres_k_fd) ?
+                FastDiagonalizationOperatorSource::high_order_stiffness :
+                FastDiagonalizationOperatorSource::derivative_greville_mass;
         }
         else
             SETERRQ(comm, PETSC_ERR_SUP,
@@ -1169,7 +1176,9 @@ PetscErrorCode run_assembled_laplace_experiment(
                         results.preconditioner_setup_time_lor_K),
                     static_cast<double>(results.inner_solve_time_lor_K)));
             else if (options.lor_pc == LORPCMode::right_fgmres_fd ||
-                     options.lor_pc == LORPCMode::left_gmres_fd)
+                     options.lor_pc == LORPCMode::left_gmres_fd ||
+                     options.lor_pc == LORPCMode::left_gmres_k_fd ||
+                     options.lor_pc == LORPCMode::right_fgmres_k_fd)
                 PetscCall(PetscPrintf(comm,
                     "  FD inverse: setup_calls=%" PetscInt_FMT
                     ", applications=%" PetscInt_FMT

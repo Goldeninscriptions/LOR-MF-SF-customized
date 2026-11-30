@@ -12,16 +12,30 @@ lor_pc=${FD_LOR_PC:-right_fgmres_fd}
 case "$lor_pc" in
   right_fgmres_fd)
     preconditioner_side=right
+    matrix_source=derivative_greville_mass
     default_run_id=fd-right-fgmres-p3-p7-n4-n1024
     default_lock=.fd_right_fgmres_batch.lock
     ;;
   left_gmres_fd)
     preconditioner_side=left
+    matrix_source=derivative_greville_mass
     default_run_id=fd-left-gmres-p3-p7-n4-n1024
     default_lock=.fd_left_gmres_batch.lock
     ;;
+  left_gmres_k_fd)
+    preconditioner_side=left
+    matrix_source=high_order_stiffness_tensor
+    default_run_id=fd-left-gmres-high-order-k-p3-p7-n4-n1024
+    default_lock=.fd_left_gmres_high_order_k_batch.lock
+    ;;
+  right_fgmres_k_fd)
+    preconditioner_side=right
+    matrix_source=high_order_stiffness_tensor
+    default_run_id=fd-right-fgmres-high-order-k-p3-p7-n4-n1024
+    default_lock=.fd_right_fgmres_high_order_k_batch.lock
+    ;;
   *)
-    echo "error: FD_LOR_PC must be right_fgmres_fd or left_gmres_fd" >&2
+    echo "error: FD_LOR_PC must be right_fgmres_fd, left_gmres_fd, left_gmres_k_fd, or right_fgmres_k_fd" >&2
     exit 2
     ;;
 esac
@@ -176,7 +190,7 @@ solver_fingerprint=$(
       sha256sum "$runner" "${BASH_SOURCE[0]}" "$driver"; } |
     sha256sum | awk '{print substr($1,1,16)}'
 )
-config="geometry=$geometry;mode=$lor_pc;side=$preconditioner_side;source=derivative_greville_mass;outer=$outer_rtol,$outer_atol,$outer_dtol,$outer_max_it;threads=$OMP_NUM_THREADS,$OPENBLAS_NUM_THREADS,$MKL_NUM_THREADS,$BLIS_NUM_THREADS,$MKL_DYNAMIC;mpi=$mpi_launcher;solver=$solver_fingerprint"
+config="geometry=$geometry;mode=$lor_pc;side=$preconditioner_side;source=$matrix_source;outer=$outer_rtol,$outer_atol,$outer_dtol,$outer_max_it;threads=$OMP_NUM_THREADS,$OPENBLAS_NUM_THREADS,$MKL_NUM_THREADS,$BLIS_NUM_THREADS,$MKL_DYNAMIC;mpi=$mpi_launcher;solver=$solver_fingerprint"
 config_hash=$(hash_text "$config")
 
 manifest_header='case_id\tselected\tp\tn\tEx\tEy\trequested_mpi_ranks\trefinement\tgeometry\tlor_pc\tmatrix_source\touter_rtol\touter_atol\touter_dtol\touter_max_it\tOMP_NUM_THREADS\tOPENBLAS_NUM_THREADS\tMKL_NUM_THREADS\tBLIS_NUM_THREADS\tMKL_DYNAMIC\tMPIEXEC\tCPU_affinity\tavailable_CPUs\tconfig_hash\tresult_file\tconsole_file\tcommand'
@@ -195,7 +209,7 @@ is_complete() {
   local file=$1 expected_ranks=$2
   [[ -s "$file" ]] &&
     grep -qx "lor_pc = $lor_pc" "$file" &&
-    grep -qx 'preconditioner_matrix_source = derivative_greville_mass' "$file" &&
+    grep -qx "preconditioner_matrix_source = $matrix_source" "$file" &&
     grep -qx 'compute_solution = true' "$file" &&
     grep -qx 'compute_unpreconditioned_solution = false' "$file" &&
     grep -qx 'compute_condition_number = false' "$file" &&
@@ -255,10 +269,10 @@ for p in "${all_degrees[@]}"; do
     case_id="fd_p${p}_n${n}_r${ranks}_${config_hash}"
     result_file="$case_dir/$case_id.result.log"
     console_file="$console_dir/$case_id.console.log"
-    command_text="PRECONDITIONER_MATRIX_SOURCE=derivative_greville_mass COMPUTE_UNPRECONDITIONED_SOLUTION=false COMPUTE_CONDITION_NUMBER=false COMPUTE_SPECTRAL_CONDITION_NUMBER=false OUTER_RTOL=$outer_rtol OUTER_ATOL=$outer_atol ./work/run_case.sh $ranks work/input/square_2d.txt k_refine $p $n,$n greville $lor_pc $result_file"
+    command_text="PRECONDITIONER_MATRIX_SOURCE=$matrix_source COMPUTE_UNPRECONDITIONED_SOLUTION=false COMPUTE_CONDITION_NUMBER=false COMPUTE_SPECTRAL_CONDITION_NUMBER=false OUTER_RTOL=$outer_rtol OUTER_ATOL=$outer_atol ./work/run_case.sh $ranks work/input/square_2d.txt k_refine $p $n,$n greville $lor_pc $result_file"
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$case_id" "$selected" "$p" "$n" "$n" "$n" "$ranks" k_refine \
-      "$geometry" "$lor_pc" derivative_greville_mass "$outer_rtol" \
+      "$geometry" "$lor_pc" "$matrix_source" "$outer_rtol" \
       "$outer_atol" "$outer_dtol" "$outer_max_it" "$OMP_NUM_THREADS" \
       "$OPENBLAS_NUM_THREADS" "$MKL_NUM_THREADS" "$BLIS_NUM_THREADS" \
       "$MKL_DYNAMIC" "$mpi_launcher" "$cpu_affinity" "$available_cpus" \
@@ -320,7 +334,7 @@ for p in "${all_degrees[@]}"; do
     console_tmp="$console_dir/.$case_id.console.tmp.$$"
     start_epoch=$(date +%s)
     env_args=(
-      PRECONDITIONER_MATRIX_SOURCE=derivative_greville_mass
+      PRECONDITIONER_MATRIX_SOURCE="$matrix_source"
       COMPUTE_SOLUTION=true COMPUTE_UNPRECONDITIONED_SOLUTION=false
       COMPUTE_L2_ERROR=true COMPUTE_CONDITION_NUMBER=false
       COMPUTE_SPECTRAL_CONDITION_NUMBER=false
