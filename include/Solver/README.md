@@ -20,7 +20,8 @@ SVD 条件数接口位于 `Assembly/GlobalAssembly.hpp`；广义特征值条件�
 不同方案的外层算法和实际近似逆不同，因此迭代数不能脱离方案与残差容差直接比较。
 默认 `left_gmres_fixed_jacobi` 对固定线性映射建立标准 Arnoldi 关系；
 `right_fgmres_cg` 处理变化的内层 CG；`right_fgmres_amg` 在预条件矩阵上复用
-一次 GAMG PCApply，不启动内层 CG。`right_fgmres_jacobi` 同样直接作用于所选
+一次 GAMG PCApply，不启动内层 CG。`right_fgmres_jacobi` 和
+`left_gmres_jacobi` 同样直接作用于所选
 预条件矩阵，但应用 `diag(P)^{-1}`，不是 `diag(K)^{-1}`。三个 `*_cg` 方案的外层和内层默认均使用
 Parallel-Computing 实际生效的 `rtol=1e-10, atol=1e-10`。两层 KSP 继承输入矩阵的 MPI
 communicator，结果文件同时记录求解后重算的绝对和相对真实残差。

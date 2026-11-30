@@ -102,6 +102,12 @@ add_test(NAME truncated_tensor_integration
           ${CMAKE_CURRENT_LIST_DIR}/..)
 set_tests_properties(truncated_tensor_integration PROPERTIES TIMEOUT 120)
 
+add_test(NAME derivative_greville_amg_cycles
+  COMMAND bash ${CMAKE_CURRENT_LIST_DIR}/amg_cycle_integration_test.sh
+          $<TARGET_FILE:assembled_driver> ${LOR_MPIEXEC_EXECUTABLE}
+          ${CMAKE_CURRENT_LIST_DIR}/..)
+set_tests_properties(derivative_greville_amg_cycles PROPERTIES TIMEOUT 120)
+
 add_test(NAME derivative_greville_1d_p2
   COMMAND $<TARGET_FILE:derivative_greville_validation>
           -validation_case 1d_p2 -eigmin_eps_stability_stop false)

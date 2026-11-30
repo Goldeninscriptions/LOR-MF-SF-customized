@@ -25,6 +25,7 @@
 | `run_eps_derivative_greville_condition_batch_2d.sh` | 新刚度预条件器二维谱条件数批次 | 每个 `(p,Ex,Ey)` 分进程、依次计算 `cond(P_DMG)` 与广义特征值问题 `K_s v=lambda P_DMG v` 的条件数；支持断点续跑、rank 规划和 TSV 汇总 |
 | `run_derivative_greville_solve_batch_2d.sh` | 新刚度预条件器二维大规模求解对比 | 关闭 EPS/SVD，严格顺序比较左 GMRES+内层 CG/GAMG 与右 FGMRES+内层 CG/GAMG；记录组装、AMG/外层 setup、内外求解、迭代、真实残差、L2 和内存；默认仅生成 manifest |
 | `run_direct_k_gmres_gamg_batch_2d.sh` | 不使用新 P 的高阶 K 对照批次 | 从上一批 manifest 逐例继承 p/n、MPI ranks、外层容差和 GAMG 参数，直接以 PCGAMG(K) 预条件左 GMRES；不组装新 P，顺序运行并可断点续跑 |
+| `run_dmg_amg_cycle_diagnostic_p7_n256_2d.sh` | 新 P 的固定 GAMG-cycle 诊断 | 固定 `p=7,n=256²`，顺序运行右 FGMRES + 1/2/3次残差校正V-cycle；记录层次DOF/nnz、复杂度、cycle时间、单cycle残差衰减，并保留 PETSc log/ksp/info 输出 |
 | `make_derivative_greville_solve_comparison_excel.py` | 新 P 与直接 K-GAMG 求解结果工作簿 | 校验三种方法逐例使用相同 ranks/外层容差，生成综合对比、时间/迭代/残差透视表、原始明细和说明 |
 | `run_derivative_greville_benchmark_compare_2d.sh` | 原 assembled benchmark 的公平对比入口 | 在相同高阶问题、边界 lift、停止准则下顺序运行原 `lor_q1` 与新 `derivative_greville_mass`，每次同时记录无预条件解 |
 | `run_trunc_chol_gamg_tuning_2d.sh` | truncated-Cholesky + 左 GMRES + 内层 CG/GAMG 的四阶段调优 | 依次扫描内层 rtol、GAMG threshold、V-cycle level smoother 步数，再做 p/n 可迁移性扫描；默认只 dry-run |

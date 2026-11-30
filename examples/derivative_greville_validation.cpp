@@ -3,7 +3,7 @@
 #include "Element/BSplineBasis1D.hpp"
 #include "Solver/GeneralizedConditionNumber.hpp"
 
-#include <petscsys.h>
+#include <slepcsys.h>
 
 #include <algorithm>
 #include <cmath>
@@ -658,8 +658,8 @@ PetscErrorCode run()
 
 int main(int argc, char **argv)
 {
-    PetscInitialize(&argc, &argv, nullptr, nullptr);
+    SlepcInitialize(&argc, &argv, nullptr, nullptr);
     const PetscErrorCode error = run();
-    PetscFinalize();
+    SlepcFinalize();
     return error == PETSC_SUCCESS ? 0 : 1;
 }

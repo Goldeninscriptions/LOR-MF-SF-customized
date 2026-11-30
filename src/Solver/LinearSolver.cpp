@@ -26,15 +26,102 @@ struct LORShellContext
     KSP inner_ksp = nullptr;
     Vec diagonal_inverse = nullptr;
     Vec work = nullptr;
+    Vec cycle_correction = nullptr;
     PetscInt fixed_jacobi_steps = 0;
     PetscReal fixed_jacobi_omega = 0.0;
+    PetscInt amg_cycles_per_application = 1;
+    bool collect_amg_diagnostics = false;
     PetscInt applications = 0;
     PetscInt total_inner_iterations = 0;
     PetscInt maximum_inner_iterations = 0;
     PetscInt failed_inner_applications = 0;
     KSPConvergedReason last_inner_reason = KSP_CONVERGED_ITERATING;
     PetscLogDouble total_inner_solve_time_seconds = 0.0;
+    PetscLogDouble total_amg_cycle_time_seconds = 0.0;
+    PetscInt amg_levels = 0;
+    std::vector<PetscInt> amg_level_dofs;
+    std::vector<PetscLogDouble> amg_level_nonzeros;
+    PetscReal amg_grid_complexity = 0.0;
+    PetscReal amg_operator_complexity = 0.0;
+    PetscReal amg_single_cycle_residual_ratio = 0.0;
+    PetscLogDouble diagnostic_probe_cycle_time_seconds = 0.0;
 };
+
+PetscErrorCode collect_amg_hierarchy_diagnostics(
+    LORShellContext *context, Vec probe)
+{
+    PetscFunctionBeginUser;
+    PetscCheck(context != nullptr && context->inner_ksp != nullptr,
+        PETSC_COMM_SELF, PETSC_ERR_ARG_NULL,
+        "AMG diagnostic context and inner KSP must not be null");
+    const MPI_Comm comm = PetscObjectComm(
+        reinterpret_cast<PetscObject>(context->lor_stiffness));
+    PC amg = nullptr;
+    PetscCall(KSPGetPC(context->inner_ksp, &amg));
+    PetscCall(PCMGGetLevels(amg, &context->amg_levels));
+    PetscCheck(context->amg_levels > 0, comm, PETSC_ERR_PLIB,
+        "GAMG setup produced no multigrid levels");
+    context->amg_level_dofs.assign(context->amg_levels, 0);
+    context->amg_level_nonzeros.assign(context->amg_levels, 0.0);
+    PetscLogDouble total_dofs = 0.0;
+    PetscLogDouble total_nonzeros = 0.0;
+    for (PetscInt level = 0; level < context->amg_levels; ++level)
+    {
+        KSP level_ksp = nullptr;
+        if (level == 0)
+            PetscCall(PCMGGetCoarseSolve(amg, &level_ksp));
+        else
+            PetscCall(PCMGGetSmoother(amg, level, &level_ksp));
+        Mat level_operator = nullptr;
+        PetscCall(KSPGetOperators(level_ksp, &level_operator, nullptr));
+        PetscCheck(level_operator != nullptr, comm, PETSC_ERR_PLIB,
+            "GAMG level %" PetscInt_FMT " has no operator", level);
+        PetscInt rows = 0;
+        PetscCall(MatGetSize(level_operator, &rows, nullptr));
+        MatInfo info{};
+        PetscCall(MatGetInfo(level_operator, MAT_GLOBAL_SUM, &info));
+        context->amg_level_dofs[level] = rows;
+        context->amg_level_nonzeros[level] = info.nz_used;
+        total_dofs += static_cast<PetscLogDouble>(rows);
+        total_nonzeros += info.nz_used;
+    }
+    const PetscInt fine = context->amg_levels - 1;
+    PetscCheck(context->amg_level_dofs[fine] > 0 &&
+        context->amg_level_nonzeros[fine] > 0.0, comm, PETSC_ERR_PLIB,
+        "GAMG finest operator is empty");
+    context->amg_grid_complexity = static_cast<PetscReal>(total_dofs /
+        context->amg_level_dofs[fine]);
+    context->amg_operator_complexity = static_cast<PetscReal>(
+        total_nonzeros / context->amg_level_nonzeros[fine]);
+
+    // Measure the contraction of one V-cycle on a representative physical
+    // right-hand side without charging it to the outer solve counters.
+    Vec correction = nullptr;
+    Vec residual_after = nullptr;
+    PetscCall(VecDuplicate(probe, &correction));
+    PetscCall(VecDuplicate(probe, &residual_after));
+    PetscCallMPI(MPI_Barrier(comm));
+    PetscLogDouble start = 0.0;
+    PetscLogDouble end = 0.0;
+    PetscCall(PetscTime(&start));
+    PetscCall(PCApply(amg, probe, correction));
+    PetscCall(PetscTime(&end));
+    const PetscLogDouble local_time = end - start;
+    PetscCallMPI(MPI_Allreduce(&local_time,
+        &context->diagnostic_probe_cycle_time_seconds, 1,
+        MPI_DOUBLE, MPI_MAX, comm));
+    PetscCall(MatMult(context->lor_stiffness, correction, residual_after));
+    PetscCall(VecAYPX(residual_after, -1.0, probe));
+    PetscReal initial_norm = 0.0;
+    PetscReal residual_norm = 0.0;
+    PetscCall(VecNorm(probe, NORM_2, &initial_norm));
+    PetscCall(VecNorm(residual_after, NORM_2, &residual_norm));
+    context->amg_single_cycle_residual_ratio = initial_norm > 0.0 ?
+        residual_norm / initial_norm : residual_norm;
+    PetscCall(VecDestroy(&residual_after));
+    PetscCall(VecDestroy(&correction));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
 
 PetscErrorCode initialize_fixed_jacobi(LORShellContext *context)
 {
@@ -71,7 +158,39 @@ PetscErrorCode apply_lor_shell(PC pc, Vec residual, Vec correction)
     PetscLogDouble end = 0.0;
     PetscCall(PetscTime(&start));
     PetscInt iterations = 0;
-    if (context->kind != ShellApplyKind::fixed_jacobi)
+    if (context->kind == ShellApplyKind::amg_only)
+    {
+        // Apply a fixed residual-correction polynomial. The first cycle uses
+        // r directly; every later cycle applies GAMG to r-Pz. This is not the
+        // incorrect operation of repeatedly applying B_AMG to the same r.
+        PC amg = nullptr;
+        PetscCall(KSPGetPC(context->inner_ksp, &amg));
+        PetscLogDouble cycle_start = 0.0;
+        PetscLogDouble cycle_end = 0.0;
+        PetscCall(PetscTime(&cycle_start));
+        PetscCall(PCApply(amg, residual, correction));
+        PetscCall(PetscTime(&cycle_end));
+        context->total_amg_cycle_time_seconds += cycle_end - cycle_start;
+        for (PetscInt cycle = 1;
+             cycle < context->amg_cycles_per_application; ++cycle)
+        {
+            PetscCall(MatMult(context->lor_stiffness, correction,
+                context->work));
+            PetscCall(VecAYPX(context->work, -1.0, residual));
+            PetscCall(PetscTime(&cycle_start));
+            PetscCall(PCApply(amg, context->work,
+                context->cycle_correction));
+            PetscCall(PetscTime(&cycle_end));
+            context->total_amg_cycle_time_seconds +=
+                cycle_end - cycle_start;
+            PetscCall(VecAXPY(correction, 1.0,
+                context->cycle_correction));
+        }
+        iterations = context->amg_cycles_per_application;
+        context->maximum_inner_iterations = std::max(
+            context->maximum_inner_iterations, iterations);
+    }
+    else if (context->kind != ShellApplyKind::fixed_jacobi)
     {
         PetscCall(KSPSolve(context->inner_ksp, residual, correction));
         PetscCall(KSPGetConvergedReason(context->inner_ksp,
@@ -122,6 +241,7 @@ PetscErrorCode destroy_lor_shell(PC pc)
         PetscCall(KSPDestroy(&context->inner_ksp));
         PetscCall(VecDestroy(&context->diagonal_inverse));
         PetscCall(VecDestroy(&context->work));
+        PetscCall(VecDestroy(&context->cycle_correction));
         PetscCall(PetscFree(context));
     }
     PetscFunctionReturn(PETSC_SUCCESS);
@@ -133,6 +253,7 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
     const InnerPCMode inner_pc_mode,
     const SolverTolerances &tolerances,
     const FixedJacobiParameters &fixed_jacobi,
+    const FixedAMGCycleParameters &fixed_amg_cycles,
     LinearSolveResult *result)
 {
     PetscFunctionBeginUser;
@@ -151,7 +272,8 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
         mode == LORPCMode::right_fgmres_cg;
     const bool use_amg_only = mode == LORPCMode::right_fgmres_amg ||
         mode == LORPCMode::left_gmres_amg;
-    const bool use_jacobi_only = mode == LORPCMode::right_fgmres_jacobi;
+    const bool use_jacobi_only = mode == LORPCMode::right_fgmres_jacobi ||
+        mode == LORPCMode::left_gmres_jacobi;
     const bool use_fixed_jacobi =
         mode == LORPCMode::left_gmres_fixed_jacobi;
     const bool use_k_jacobi =
@@ -172,6 +294,9 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
     PetscCheck(fixed_jacobi.omega > 0.0 && fixed_jacobi.omega < 1.0,
         comm, PETSC_ERR_ARG_OUTOFRANGE,
         "fixed_jacobi_omega must lie strictly between zero and one");
+    PetscCheck(fixed_amg_cycles.cycles_per_application > 0, comm,
+        PETSC_ERR_ARG_OUTOFRANGE,
+        "amg_cycles_per_application must be positive");
     PetscCheck(!apply_preconditioner || !lor_pc_mode_uses_lor_matrix(mode) ||
         has_lor, comm, PETSC_ERR_ARG_NULL,
         "Selected LOR preconditioner requires an assembled K_LOR matrix");
@@ -265,9 +390,13 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
         }
         else if (use_amg_only)
         {
-            // One reusable GAMG PCApply on P per outer preconditioner call;
-            // no nested Krylov iteration is started in this mode.
+            // Reuse one GAMG hierarchy for a fixed number of residual-
+            // correction cycles; no nested Krylov iteration is started.
             shell_context->kind = ShellApplyKind::amg_only;
+            shell_context->amg_cycles_per_application =
+                fixed_amg_cycles.cycles_per_application;
+            shell_context->collect_amg_diagnostics =
+                fixed_amg_cycles.collect_diagnostics;
             PetscCall(KSPCreate(comm, &shell_context->inner_ksp));
             PetscCall(KSPSetOperators(shell_context->inner_ksp,
                 lor_stiffness, lor_stiffness));
@@ -334,6 +463,23 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
     PetscCallMPI(MPI_Allreduce(&local_preconditioner_setup_time,
         &result->preconditioner_setup_time_seconds, 1,
         MPI_DOUBLE, MPI_MAX, comm));
+
+    if (shell_context != nullptr &&
+        shell_context->kind == ShellApplyKind::amg_only)
+    {
+        // Residual-correction work vectors are allocated after GAMG setup and
+        // reused for every outer preconditioner application.
+        if (shell_context->amg_cycles_per_application > 1)
+        {
+            PetscCall(MatCreateVecs(shell_context->lor_stiffness,
+                &shell_context->work, nullptr));
+            PetscCall(VecDuplicate(shell_context->work,
+                &shell_context->cycle_correction));
+        }
+        if (shell_context->collect_amg_diagnostics)
+            PetscCall(collect_amg_hierarchy_diagnostics(
+                shell_context, load));
+    }
 
     // Solve from zero and retain the solution for subsequent error analysis.
     // A preconditioned outer time includes every nested inner CG application.
@@ -408,6 +554,38 @@ PetscErrorCode solve(Mat stiffness, Mat lor_stiffness, Vec load,
             &shell_context->total_inner_solve_time_seconds,
             &result->inner_solve_time_seconds, 1,
             MPI_DOUBLE, MPI_MAX, comm));
+        if (shell_context->kind == ShellApplyKind::amg_only)
+        {
+            result->amg_cycles_per_application =
+                shell_context->amg_cycles_per_application;
+            result->amg_cycles_total = result->inner_iterations;
+            PetscCallMPI(MPI_Allreduce(
+                &shell_context->total_amg_cycle_time_seconds,
+                &result->amg_cycle_time_seconds, 1,
+                MPI_DOUBLE, MPI_MAX, comm));
+            result->amg_cycle_time_average_seconds =
+                result->amg_cycles_total > 0 ?
+                result->amg_cycle_time_seconds /
+                    static_cast<PetscLogDouble>(result->amg_cycles_total) :
+                0.0;
+            result->amg_diagnostics_collected =
+                shell_context->collect_amg_diagnostics;
+            if (result->amg_diagnostics_collected)
+            {
+                result->amg_levels = shell_context->amg_levels;
+                result->amg_level_dofs = shell_context->amg_level_dofs;
+                result->amg_level_nonzeros =
+                    shell_context->amg_level_nonzeros;
+                result->amg_grid_complexity =
+                    shell_context->amg_grid_complexity;
+                result->amg_operator_complexity =
+                    shell_context->amg_operator_complexity;
+                result->amg_single_cycle_residual_ratio =
+                    shell_context->amg_single_cycle_residual_ratio;
+                result->diagnostic_probe_cycle_time_seconds =
+                    shell_context->diagnostic_probe_cycle_time_seconds;
+            }
+        }
     }
 
     // Recompute the same absolute and right-hand-side-scaled physical
@@ -447,6 +625,8 @@ LORPCMode parse_lor_pc_mode(const std::string &name)
         return LORPCMode::right_fgmres_jacobi;
     if (name == "left_gmres_amg")
         return LORPCMode::left_gmres_amg;
+    if (name == "left_gmres_jacobi")
+        return LORPCMode::left_gmres_jacobi;
     if (name == "left_gmres_k_jacobi")
         return LORPCMode::left_gmres_k_jacobi;
     if (name == "left_gmres_k_gamg")
@@ -458,7 +638,8 @@ LORPCMode parse_lor_pc_mode(const std::string &name)
     throw std::invalid_argument(
         "lor_pc must be left_cg_lu, right_gmres_lu, left_gmres_cg, "
         "right_gmres_cg, right_fgmres_cg, right_fgmres_amg, "
-        "right_fgmres_jacobi, left_gmres_amg, left_gmres_k_jacobi, "
+        "right_fgmres_jacobi, left_gmres_amg, left_gmres_jacobi, "
+        "left_gmres_k_jacobi, "
         "left_gmres_k_gamg, right_gmres_k_gamg, or "
         "left_gmres_fixed_jacobi");
 }
@@ -484,6 +665,8 @@ const char *lor_pc_mode_name(const LORPCMode mode) noexcept
             return "right_fgmres_jacobi";
         case LORPCMode::left_gmres_amg:
             return "left_gmres_amg";
+        case LORPCMode::left_gmres_jacobi:
+            return "left_gmres_jacobi";
         case LORPCMode::left_gmres_k_jacobi:
             return "left_gmres_k_jacobi";
         case LORPCMode::left_gmres_k_gamg:
@@ -556,19 +739,21 @@ PetscErrorCode solve_unpreconditioned(Mat stiffness, Vec load,
     LinearSolveResult *result)
 {
     const FixedJacobiParameters unused_fixed_jacobi;
+    const FixedAMGCycleParameters unused_fixed_amg_cycles;
     return solve(stiffness, nullptr, load, mode, false,
         InnerPCMode::jacobi, tolerances,
-        unused_fixed_jacobi, result);
+        unused_fixed_jacobi, unused_fixed_amg_cycles, result);
 }
 
 PetscErrorCode solve_with_lor(Mat stiffness, Mat lor_stiffness, Vec load,
     const LORPCMode mode, const InnerPCMode inner_pc_mode,
     const SolverTolerances &tolerances,
     const FixedJacobiParameters &fixed_jacobi,
+    const FixedAMGCycleParameters &fixed_amg_cycles,
     LinearSolveResult *result)
 {
     return solve(stiffness, lor_stiffness, load, mode, true, inner_pc_mode,
-        tolerances, fixed_jacobi, result);
+        tolerances, fixed_jacobi, fixed_amg_cycles, result);
 }
 
 PetscErrorCode destroy_linear_solve_result(LinearSolveResult *result)

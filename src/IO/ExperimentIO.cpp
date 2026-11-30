@@ -122,6 +122,8 @@ ExperimentOptions read_experiment_options(const int dimension)
     PetscBool inner_max_it_set = PETSC_FALSE;
     PetscBool fixed_steps_set = PETSC_FALSE;
     PetscBool fixed_omega_set = PETSC_FALSE;
+    PetscBool amg_cycles_set = PETSC_FALSE;
+    PetscBool amg_diagnostics_set = PETSC_FALSE;
     PetscBool compute_solution = PETSC_TRUE;
     PetscBool compute_unpreconditioned_solution = PETSC_TRUE;
     PetscBool compute_l2_error = PETSC_TRUE;
@@ -130,6 +132,7 @@ ExperimentOptions read_experiment_options(const int dimension)
     PetscBool compute_truncation_certificate = PETSC_TRUE;
     PetscBool verify_tensor_identity = PETSC_FALSE;
     PetscBool trunc_chol_boundary_protection = PETSC_TRUE;
+    PetscBool amg_diagnostics = PETSC_FALSE;
 
     // Read refinement, discretization, LOR, and output selections.
     PetscOptionsGetString(nullptr, nullptr, "-geometry", geometry,
@@ -221,6 +224,9 @@ ExperimentOptions read_experiment_options(const int dimension)
         options.lor_pc == LORPCMode::right_fgmres_cg;
     const bool uses_fixed_jacobi =
         options.lor_pc == LORPCMode::left_gmres_fixed_jacobi;
+    const bool uses_amg_only =
+        options.lor_pc == LORPCMode::right_fgmres_amg ||
+        options.lor_pc == LORPCMode::left_gmres_amg;
     options.preconditioner_side = lor_pc_mode_side(options.lor_pc);
     if (side_set && parse_preconditioner_side(side) !=
         options.preconditioner_side)
@@ -343,6 +349,13 @@ ExperimentOptions read_experiment_options(const int dimension)
         &options.fixed_jacobi.steps, &fixed_steps_set);
     PetscOptionsGetReal(nullptr, nullptr, "-fixed_jacobi_omega",
         &options.fixed_jacobi.omega, &fixed_omega_set);
+    PetscOptionsGetInt(nullptr, nullptr, "-amg_cycles_per_apply",
+        &options.fixed_amg_cycles.cycles_per_application,
+        &amg_cycles_set);
+    PetscOptionsGetBool(nullptr, nullptr, "-amg_diagnostics",
+        &amg_diagnostics, &amg_diagnostics_set);
+    options.fixed_amg_cycles.collect_diagnostics =
+        amg_diagnostics == PETSC_TRUE;
     PetscOptionsGetReal(nullptr, nullptr, "-svd_tol",
         &options.svd_tolerance, nullptr);
     PetscOptionsGetReal(nullptr, nullptr, "-eps_tol",
@@ -353,6 +366,8 @@ ExperimentOptions read_experiment_options(const int dimension)
     const bool any_inner_option = inner_pc_set || inner_rtol_set ||
         inner_atol_set || inner_dtol_set || inner_max_it_set;
     const bool any_fixed_option = fixed_steps_set || fixed_omega_set;
+    const bool any_amg_cycle_option =
+        amg_cycles_set || amg_diagnostics_set;
     if (!uses_inner_cg && any_inner_option)
         throw std::invalid_argument(
             "inner CG options are valid only for a *_cg lor_pc mode");
@@ -360,6 +375,10 @@ ExperimentOptions read_experiment_options(const int dimension)
         throw std::invalid_argument(
             "fixed Jacobi options are valid only for "
             "left_gmres_fixed_jacobi");
+    if (!uses_amg_only && any_amg_cycle_option)
+        throw std::invalid_argument(
+            "AMG cycle options are valid only for right_fgmres_amg or "
+            "left_gmres_amg");
 
     // Scheme B must remain one fixed polynomial for every right-hand side;
     // reject nonpositive work or an unstable endpoint relaxation parameter.
@@ -373,6 +392,10 @@ ExperimentOptions read_experiment_options(const int dimension)
             throw std::invalid_argument(
                 "-fixed_jacobi_omega must lie between zero and one");
     }
+    if (uses_amg_only &&
+        options.fixed_amg_cycles.cycles_per_application < 1)
+        throw std::invalid_argument(
+            "-amg_cycles_per_apply must be positive");
 
     // Read generous but user-adjustable SLEPc iteration and search-subspace
     // limits for the difficult smallest-singular-value calculations.
@@ -660,6 +683,12 @@ void write_experiment_results(const std::string &filename,
                    << results.fixed_jacobi.steps << '\n'
                    << "fixed_jacobi_omega = "
                    << results.fixed_jacobi.omega << '\n';
+        else if (results.lor_pc == LORPCMode::right_fgmres_amg ||
+                 results.lor_pc == LORPCMode::left_gmres_amg)
+            output << "amg_cycles_per_apply = "
+                   << results.fixed_amg_cycles.cycles_per_application << '\n'
+                   << "amg_diagnostics = "
+                   << results.fixed_amg_cycles.collect_diagnostics << '\n';
     }
 
     // Record predicted tensor structure and PETSc's post-assembly storage so
@@ -742,7 +771,8 @@ void write_experiment_results(const std::string &filename,
          results.lor_pc == LORPCMode::right_gmres_lu) ? "lu" :
         ((results.lor_pc == LORPCMode::right_fgmres_amg ||
           results.lor_pc == LORPCMode::left_gmres_amg) ? "amg" :
-         (results.lor_pc == LORPCMode::right_fgmres_jacobi ? "jacobi" :
+         ((results.lor_pc == LORPCMode::right_fgmres_jacobi ||
+           results.lor_pc == LORPCMode::left_gmres_jacobi) ? "jacobi" :
          (uses_inner_cg ?
             (results.inner_pc == InnerPCMode::jacobi ?
                 "cg_jacobi" : "cg_gamg") :
@@ -899,15 +929,42 @@ void write_experiment_results(const std::string &filename,
             output << "inner_iterations_status = not_applicable\n"
                    << "inner_cg_iterations_status = not_applicable\n"
                    << "amg_vcycle_applications = "
+                   << results.amg_cycles_total_lor_K << '\n'
+                   << "amg_outer_pc_applications = "
                    << results.pc_applications_lor_K << '\n'
                    << "amg_setup_time_seconds = "
                    << results.preconditioner_setup_time_lor_K << '\n'
                    << "amg_apply_time_seconds = "
                    << results.inner_solve_time_lor_K << '\n'
                    << "amg_apply_time_average_seconds = "
-                   << average_time << '\n';
+                   << average_time << '\n'
+                   << "amg_cycle_time_seconds = "
+                   << results.amg_cycle_time_lor_K << '\n'
+                   << "amg_cycle_time_average_seconds = "
+                   << results.amg_cycle_time_average_lor_K << '\n'
+                   << "amg_diagnostics_collected = "
+                   << results.amg_diagnostics_collected_lor_K << '\n';
+            if (results.amg_diagnostics_collected_lor_K)
+            {
+                output << "amg_levels = " << results.amg_levels_lor_K << '\n'
+                       << "amg_grid_complexity = "
+                       << results.amg_grid_complexity_lor_K << '\n'
+                       << "amg_operator_complexity = "
+                       << results.amg_operator_complexity_lor_K << '\n'
+                       << "amg_single_cycle_residual_ratio = "
+                       << results.amg_single_cycle_residual_ratio_lor_K << '\n'
+                       << "amg_diagnostic_probe_cycle_time_seconds = "
+                       << results.diagnostic_probe_cycle_time_lor_K << '\n';
+                for (PetscInt level = 0;
+                     level < results.amg_levels_lor_K; ++level)
+                    output << "amg_level_" << level << "_dofs = "
+                           << results.amg_level_dofs_lor_K[level] << '\n'
+                           << "amg_level_" << level << "_nnz = "
+                           << results.amg_level_nonzeros_lor_K[level] << '\n';
+            }
         }
-        else if (results.lor_pc == LORPCMode::right_fgmres_jacobi)
+        else if (results.lor_pc == LORPCMode::right_fgmres_jacobi ||
+                 results.lor_pc == LORPCMode::left_gmres_jacobi)
         {
             const double applications = static_cast<double>(
                 results.pc_applications_lor_K);

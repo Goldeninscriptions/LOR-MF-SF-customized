@@ -454,6 +454,7 @@ PetscErrorCode run_assembled_laplace_experiment(
             preconditioner_matrix, high_load.vector, options.lor_pc,
             options.inner_pc,
             options.tolerances, options.fixed_jacobi,
+            options.fixed_amg_cycles,
             &preconditioned_solve));
     }
 
@@ -584,6 +585,7 @@ PetscErrorCode run_assembled_laplace_experiment(
     results.inner_pc = options.inner_pc;
     results.tolerances = options.tolerances;
     results.fixed_jacobi = options.fixed_jacobi;
+    results.fixed_amg_cycles = options.fixed_amg_cycles;
     results.assembled_high_matrix = assemble_high_matrix;
     results.assembled_lor_matrix = uses_preconditioner_matrix;
     results.predicted_nonzeros_K = high_stiffness.predicted_nonzeros;
@@ -706,6 +708,27 @@ PetscErrorCode run_assembled_laplace_experiment(
             preconditioned_solve.inner_solve_time_seconds;
         results.preconditioner_setup_time_lor_K =
             preconditioned_solve.preconditioner_setup_time_seconds;
+        results.amg_cycles_total_lor_K =
+            preconditioned_solve.amg_cycles_total;
+        results.amg_cycle_time_lor_K =
+            preconditioned_solve.amg_cycle_time_seconds;
+        results.amg_cycle_time_average_lor_K =
+            preconditioned_solve.amg_cycle_time_average_seconds;
+        results.amg_diagnostics_collected_lor_K =
+            preconditioned_solve.amg_diagnostics_collected;
+        results.amg_levels_lor_K = preconditioned_solve.amg_levels;
+        results.amg_level_dofs_lor_K =
+            preconditioned_solve.amg_level_dofs;
+        results.amg_level_nonzeros_lor_K =
+            preconditioned_solve.amg_level_nonzeros;
+        results.amg_grid_complexity_lor_K =
+            preconditioned_solve.amg_grid_complexity;
+        results.amg_operator_complexity_lor_K =
+            preconditioned_solve.amg_operator_complexity;
+        results.amg_single_cycle_residual_ratio_lor_K =
+            preconditioned_solve.amg_single_cycle_residual_ratio;
+        results.diagnostic_probe_cycle_time_lor_K =
+            preconditioned_solve.diagnostic_probe_cycle_time_seconds;
         results.reason_lor_K = preconditioned_solve.reason;
     }
     if (options.compute_l2_error)
@@ -1025,13 +1048,20 @@ PetscErrorCode run_assembled_laplace_experiment(
                      options.lor_pc == LORPCMode::left_gmres_amg)
                 PetscCall(PetscPrintf(comm,
                     "  AMG-only: applications=%" PetscInt_FMT
+                    ", cycles_per_application=%" PetscInt_FMT
+                    ", cycles_total=%" PetscInt_FMT
                     ", CG_iterations=not_applicable, setup=%.6e s, "
-                    "apply_total=%.6e s\n",
+                    "apply_total=%.6e s, cycle_average=%.6e s\n",
                     results.pc_applications_lor_K,
+                    options.fixed_amg_cycles.cycles_per_application,
+                    results.amg_cycles_total_lor_K,
                     static_cast<double>(
                         results.preconditioner_setup_time_lor_K),
-                    static_cast<double>(results.inner_solve_time_lor_K)));
-            else if (options.lor_pc == LORPCMode::right_fgmres_jacobi)
+                    static_cast<double>(results.inner_solve_time_lor_K),
+                    static_cast<double>(
+                        results.amg_cycle_time_average_lor_K)));
+            else if (options.lor_pc == LORPCMode::right_fgmres_jacobi ||
+                     options.lor_pc == LORPCMode::left_gmres_jacobi)
                 PetscCall(PetscPrintf(comm,
                     "  Jacobi-only: applications=%" PetscInt_FMT
                     ", CG_iterations=not_applicable, setup=%.6e s, "

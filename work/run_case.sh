@@ -123,6 +123,7 @@ mkdir -p "$(dirname "$output_file")"
 # Set only mode flags here; mode-specific options are appended later.
 uses_inner_cg=false
 uses_fixed_jacobi=false
+uses_amg_only=false
 case "$lor_pc" in
   left_cg_lu)
     preconditioner_side="left"
@@ -145,11 +146,19 @@ case "$lor_pc" in
     ;;
   right_fgmres_amg|right_fgmres_jacobi)
     preconditioner_side="right"
+    [[ "$lor_pc" == right_fgmres_amg ]] && uses_amg_only=true
     outer_rtol="1.0e-10"
     outer_atol="1.0e-10"
     outer_dtol="1.0e4"
     ;;
   left_gmres_amg)
+    preconditioner_side="left"
+    uses_amg_only=true
+    outer_rtol="1.0e-10"
+    outer_atol="1.0e-10"
+    outer_dtol="1.0e4"
+    ;;
+  left_gmres_jacobi)
     preconditioner_side="left"
     outer_rtol="1.0e-10"
     outer_atol="1.0e-10"
@@ -175,7 +184,7 @@ case "$lor_pc" in
     outer_dtol="1.0e4"
     ;;
   *)
-    echo "LOR_PC must be left_cg_lu, right_gmres_lu, left_gmres_cg, right_gmres_cg, right_fgmres_cg, right_fgmres_amg, right_fgmres_jacobi, left_gmres_amg, left_gmres_k_jacobi, left_gmres_k_gamg, right_gmres_k_gamg, or left_gmres_fixed_jacobi" >&2
+    echo "LOR_PC must be left_cg_lu, right_gmres_lu, left_gmres_cg, right_gmres_cg, right_fgmres_cg, right_fgmres_amg, right_fgmres_jacobi, left_gmres_amg, left_gmres_jacobi, left_gmres_k_jacobi, left_gmres_k_gamg, right_gmres_k_gamg, or left_gmres_fixed_jacobi" >&2
     exit 2
     ;;
 esac
@@ -184,6 +193,19 @@ inner_rtol="1.0e-10"
 inner_atol="1.0e-10"
 inner_dtol="1.0e4"
 inner_max_it="10000"
+amg_cycles_per_apply=${AMG_CYCLES_PER_APPLY:-1}
+amg_diagnostics=${AMG_DIAGNOSTICS:-false}
+if [[ "$uses_amg_only" == true ]]; then
+  [[ "$amg_cycles_per_apply" =~ ^[1-9][0-9]*$ ]] || {
+    echo "AMG_CYCLES_PER_APPLY must be a positive integer" >&2; exit 2;
+  }
+  [[ "$amg_diagnostics" == true || "$amg_diagnostics" == false ]] || {
+    echo "AMG_DIAGNOSTICS must be true or false" >&2; exit 2;
+  }
+elif [[ -n ${AMG_CYCLES_PER_APPLY+x} || -n ${AMG_DIAGNOSTICS+x} ]]; then
+  echo "AMG_CYCLES_PER_APPLY/AMG_DIAGNOSTICS require right_fgmres_amg or left_gmres_amg" >&2
+  exit 2
+fi
 
 # Environment overrides support batch sweeps without lengthening the stable
 # positional interface; explicit trailing arguments still take precedence.
@@ -331,6 +353,11 @@ elif [[ "$uses_fixed_jacobi" == true ]]; then
     -fixed_jacobi_steps "$fixed_jacobi_steps"
     -fixed_jacobi_omega "$fixed_jacobi_omega"
   )
+elif [[ "$uses_amg_only" == true ]]; then
+  common_options+=(
+    -amg_cycles_per_apply "$amg_cycles_per_apply"
+    -amg_diagnostics "$amg_diagnostics"
+  )
 fi
 
 # Keep threaded numerical libraries from competing with the MPI ranks. Users
@@ -342,6 +369,8 @@ if [[ "$uses_inner_cg" == true ]]; then
   scheme_log=" inner_pc=$inner_pc inner_rtol=$inner_rtol inner_atol=$inner_atol inner_max_it=$inner_max_it"
 elif [[ "$uses_fixed_jacobi" == true ]]; then
   scheme_log=" fixed_jacobi_steps=$fixed_jacobi_steps fixed_jacobi_omega=$fixed_jacobi_omega"
+elif [[ "$uses_amg_only" == true ]]; then
+  scheme_log=" amg_cycles_per_apply=$amg_cycles_per_apply amg_diagnostics=$amg_diagnostics"
 fi
 echo "[run] mpi_ranks=$mpi_ranks refinement=$refinement requested_p=$degree requested_n=($element_tuple) point_set=$lor_points lor_pc=$lor_pc preconditioner_side=$preconditioner_side matrix_source=$preconditioner_matrix_source spectral_target=$spectral_condition_target trunc_k=$trunc_chol_k boundary_protection=$trunc_chol_boundary_protection verify_tensor=$verify_tensor_identity memory_limit_bytes=$trunc_chol_max_memory_bytes certificate=$compute_truncation_certificate${scheme_log} solve=$compute_solution unpreconditioned_baseline=$compute_unpreconditioned_solution L2=$compute_l2_error condition_svd=$compute_condition_number condition_eps=$compute_spectral_condition_number outer_rtol=$outer_rtol outer_atol=$outer_atol outer_dtol=$outer_dtol outer_max_it=$outer_max_it svd_tol=$svd_tol svd_max_it=$svd_max_it svd_ncv=$svd_ncv eps_tol=$eps_tol eps_max_it=$eps_max_it eps_ncv=$eps_ncv"
 "$mpi_launcher" -n "$mpi_ranks" "$driver" "${common_options[@]}"

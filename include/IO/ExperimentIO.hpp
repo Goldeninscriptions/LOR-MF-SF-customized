@@ -87,6 +87,7 @@ struct ExperimentOptions
     // left_gmres_fixed_jacobi.
     SolverTolerances tolerances;
     FixedJacobiParameters fixed_jacobi;
+    FixedAMGCycleParameters fixed_amg_cycles;
     PetscReal svd_tolerance = 1.0e-8;
     PetscInt svd_max_iterations = 100000;
     PetscInt svd_subspace_dimension = 100;
@@ -170,6 +171,7 @@ struct ExperimentResults
     // them in the result record makes tolerance-sweep files self-describing.
     SolverTolerances tolerances;
     FixedJacobiParameters fixed_jacobi;
+    FixedAMGCycleParameters fixed_amg_cycles;
 
     // Global PETSc storage diagnostics for the assembled high-order and
     // optional LOR stiffness matrices. K-only reference modes skip K_LOR.
@@ -218,6 +220,17 @@ struct ExperimentResults
     KSPConvergedReason last_inner_reason_lor_K = KSP_CONVERGED_ITERATING;
     PetscLogDouble inner_solve_time_lor_K = 0.0;
     PetscLogDouble preconditioner_setup_time_lor_K = 0.0;
+    PetscInt amg_cycles_total_lor_K = 0;
+    PetscLogDouble amg_cycle_time_lor_K = 0.0;
+    PetscLogDouble amg_cycle_time_average_lor_K = 0.0;
+    bool amg_diagnostics_collected_lor_K = false;
+    PetscInt amg_levels_lor_K = 0;
+    std::vector<PetscInt> amg_level_dofs_lor_K;
+    std::vector<PetscLogDouble> amg_level_nonzeros_lor_K;
+    PetscReal amg_grid_complexity_lor_K = 0.0;
+    PetscReal amg_operator_complexity_lor_K = 0.0;
+    PetscReal amg_single_cycle_residual_ratio_lor_K = 0.0;
+    PetscLogDouble diagnostic_probe_cycle_time_lor_K = 0.0;
     KSPConvergedReason reason_K = KSP_CONVERGED_ITERATING;
     KSPConvergedReason reason_lor_K = KSP_CONVERGED_ITERATING;
 

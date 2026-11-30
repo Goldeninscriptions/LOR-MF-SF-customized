@@ -6,6 +6,7 @@
 #include <petscksp.h>
 
 #include <string>
+#include <vector>
 
 namespace lor
 {
@@ -23,6 +24,7 @@ enum class LORPCMode
     right_fgmres_amg,
     right_fgmres_jacobi,
     left_gmres_amg,
+    left_gmres_jacobi,
     left_gmres_k_jacobi,
     left_gmres_k_gamg,
     right_gmres_k_gamg,
@@ -65,6 +67,15 @@ struct FixedJacobiParameters
     PetscReal omega = 2.0 / 3.0;
 };
 
+// A fixed number of residual-correction GAMG cycles used to approximate
+// P^{-1}.  One cycle is the cheapest diagnostic proposed for P; two or three
+// cycles remain one fixed linear map and avoid a tolerance-driven inner CG.
+struct FixedAMGCycleParameters
+{
+    PetscInt cycles_per_application = 1;
+    bool collect_diagnostics = false;
+};
+
 struct LinearSolveResult
 {
     // Owned solution vector. Release it with destroy_linear_solve_result().
@@ -93,6 +104,23 @@ struct LinearSolveResult
     // outer_solve_time_seconds rather than additional elapsed time.
     PetscLogDouble inner_solve_time_seconds = 0.0;
 
+    // GAMG-only diagnostics. Level zero is the coarsest operator and the last
+    // entry is P. The probe applies one V-cycle to the physical load and
+    // reports ||r-P B_AMG r||_2/||r||_2. Timings exclude this probe unless
+    // explicitly named diagnostic_probe_cycle_time_seconds.
+    PetscInt amg_cycles_per_application = 0;
+    PetscInt amg_cycles_total = 0;
+    PetscLogDouble amg_cycle_time_seconds = 0.0;
+    PetscLogDouble amg_cycle_time_average_seconds = 0.0;
+    bool amg_diagnostics_collected = false;
+    PetscInt amg_levels = 0;
+    std::vector<PetscInt> amg_level_dofs;
+    std::vector<PetscLogDouble> amg_level_nonzeros;
+    PetscReal amg_grid_complexity = 0.0;
+    PetscReal amg_operator_complexity = 0.0;
+    PetscReal amg_single_cycle_residual_ratio = 0.0;
+    PetscLogDouble diagnostic_probe_cycle_time_seconds = 0.0;
+
     // Common physical residual ||F-Ku||_2 recomputed after convergence.
     PetscReal residual_norm = 0.0;
 
@@ -110,7 +138,8 @@ PreconditionerSide lor_pc_mode_side(LORPCMode mode) noexcept;
 
 // Report whether the selected configuration needs an assembled K_LOR. The
 // direct K-Jacobi and K-GAMG reference modes operate only on stiffness. The
-// right_fgmres_jacobi mode instead consumes the selected assembled P.
+// The left/right one-apply Jacobi modes instead consume the selected assembled
+// P and apply its diagonal inverse without starting an inner Krylov solve.
 bool lor_pc_mode_uses_lor_matrix(LORPCMode mode) noexcept;
 
 // Parse and print the stable inner-preconditioner spellings shared by command
@@ -137,6 +166,7 @@ PetscErrorCode solve_with_lor(Mat stiffness, Mat lor_stiffness, Vec load,
     LORPCMode mode, InnerPCMode inner_pc_mode,
     const SolverTolerances &tolerances,
     const FixedJacobiParameters &fixed_jacobi,
+    const FixedAMGCycleParameters &fixed_amg_cycles,
     LinearSolveResult *result);
 
 PetscErrorCode destroy_linear_solve_result(LinearSolveResult *result);
