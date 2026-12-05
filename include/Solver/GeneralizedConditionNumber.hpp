@@ -10,7 +10,8 @@ namespace lor
 using GeneralizedConditionKSPConfigurator =
     PetscErrorCode (*)(KSP ksp, void *context);
 
-// Results for the generalized Hermitian-definite problem
+// Results for either a standard Hermitian problem or the generalized
+// Hermitian-definite problem
 //
 //     A x = lambda M x,  A=A^T>0, M=M^T>0.
 //
@@ -65,6 +66,14 @@ PetscErrorCode compute_generalized_condition_number(Mat A, Mat M,
     PetscInt subspace_dimension, GeneralizedConditionResult *result,
     GeneralizedConditionKSPConfigurator configure_ksp = nullptr,
     void *configure_ksp_context = nullptr);
+
+// Explicit standard-problem entry point for A x = lambda x, A=A^T>0.
+// This is equivalent to the null-M branch above, but makes it impossible for
+// callers to accidentally supply a second matrix when only cond_2(A) is
+// requested.
+PetscErrorCode compute_standard_condition_number(Mat A,
+    PetscReal eps_tolerance, PetscInt max_iterations,
+    PetscInt subspace_dimension, GeneralizedConditionResult *result);
 
 } // namespace lor
 

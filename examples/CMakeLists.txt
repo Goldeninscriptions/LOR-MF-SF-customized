@@ -37,6 +37,10 @@ add_executable(greville_mass_condition_driver
   greville_mass_condition_driver.cpp)
 target_link_libraries(greville_mass_condition_driver PRIVATE lor_petsc)
 
+add_executable(derivative_mass_condition_2d
+  derivative_mass_condition_2d.cpp)
+target_link_libraries(derivative_mass_condition_2d PRIVATE lor_petsc)
+
 add_executable(derivative_greville_stiffness_1d
   derivative_greville_stiffness_1d.cpp)
 target_link_libraries(derivative_greville_stiffness_1d PRIVATE lor_petsc)
@@ -89,6 +93,24 @@ add_test(NAME greville_tensor_mass_preconditioner_condition
 set_tests_properties(
   greville_tensor_mass_condition
   greville_tensor_mass_preconditioner_condition
+  PROPERTIES TIMEOUT 60)
+add_test(NAME derivative_mass_condition_2d_exact
+  COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 2
+          $<TARGET_FILE:derivative_mass_condition_2d>
+          -p 3 -ex 4 -ey 5 -spectral_target exact_dx
+          -eps_tol 1e-10 -eps_max_it 1000 -eps_ncv 20
+          -eigmin_eps_stability_stop false
+          -output ${CMAKE_CURRENT_BINARY_DIR}/derivative_mass_exact_dx.log)
+add_test(NAME derivative_mass_condition_2d_greville
+  COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 2
+          $<TARGET_FILE:derivative_mass_condition_2d>
+          -p 3 -ex 4 -ey 5 -spectral_target greville_dy
+          -eps_tol 1e-10 -eps_max_it 1000 -eps_ncv 20
+          -eigmin_eps_stability_stop false
+          -output ${CMAKE_CURRENT_BINARY_DIR}/derivative_mass_greville_dy.log)
+set_tests_properties(
+  derivative_mass_condition_2d_exact
+  derivative_mass_condition_2d_greville
   PROPERTIES TIMEOUT 60)
 add_test(NAME greville_tensor_eps_integration
   COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 2 $<TARGET_FILE:assembled_driver>

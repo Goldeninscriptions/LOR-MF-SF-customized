@@ -429,4 +429,14 @@ PetscErrorCode compute_generalized_condition_number(Mat A, Mat M,
     PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+PetscErrorCode compute_standard_condition_number(Mat A,
+    const PetscReal eps_tolerance, const PetscInt max_iterations,
+    const PetscInt subspace_dimension, GeneralizedConditionResult *result)
+{
+    PetscFunctionBeginUser;
+    PetscCall(compute_generalized_condition_number(A, nullptr,
+        eps_tolerance, max_iterations, subspace_dimension, result));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 } // namespace lor
