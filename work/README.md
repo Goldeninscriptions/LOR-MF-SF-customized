@@ -18,6 +18,7 @@
 | `run_inner_tolerance_sweep_square_2d.sh` | 固定二维 case 的内层 CG 精度扫描 | 默认扫描 `inner_rtol={1e-10,1e-6,1e-4,1e-3,1e-2}`，汇总内外迭代、时间、真实残差和 L2 误差 |
 | `run_greville_mass_condition_2d.sh` | 原 Greville 质量矩阵谱实验的单案例入口 | 仅保留质量矩阵 `T_p^T M_g T_p` 路线，不再包含旧刚度构造 |
 | `run_eps_greville_mass_on_mass_batch_2d.sh` | 变换低阶质量阵及其预条件高阶质量阵的顺序批次 | `p=3..7,n=4..1024`，每例依次计算 `cond(P_M)` 与 `cond(P_M^{-1}M_s)`；完整质量空间、断点续跑、共享互斥锁 |
+| `run_original_mass_condition_batch_2d.sh` | 原始 `(p,p)` 标量质量阵的新谱批次 | 与 `(M+K)u=b` 的 Dirichlet 自由度一致；完整二维 EPS 分别计算 `cond(M)`、`cond(P_m)` 与广义 `cond(P_m^{-1}M)`，默认只 dry-run |
 | `run_derivative_greville_1d.sh` | 新 derivative-space Greville mass 一维单例 | 显式组装 `D,T,M_g,B,P,K_s`，可选 GHEP 与 CG 真残差，输出 CSV |
 | `run_derivative_greville_2d.sh` | 新 derivative-space Greville mass 二维单例 | 支持非正方形 `Ex,Ey` 与物理矩形 `Lx,Ly`；两套混合次数导数空间显式组装 |
 | `run_derivative_greville_1d_sweep.sh` | 新预条件器一维顺序扫描 | 默认 `p={2,3,4,6,8}`、`E={8,16,32,64,128}`，逐例释放后再运行下一例 |

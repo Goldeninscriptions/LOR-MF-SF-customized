@@ -90,9 +90,27 @@ add_test(NAME greville_tensor_mass_preconditioner_condition
           -spectral_target preconditioner
           -p 3 -n 4 -eps_tol 1e-10 -eps_max_it 1000 -eps_ncv 20
           -output ${CMAKE_CURRENT_BINARY_DIR}/greville_mass_P_condition.log)
+add_test(NAME original_mass_condition_2d_restricted
+  COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 2
+          $<TARGET_FILE:greville_mass_condition_driver>
+          -spectral_target mass -p 3 -ex 4 -ey 5
+          -restrict_dirichlet true -lx 2 -ly 1
+          -eps_tol 1e-10 -eps_max_it 1000 -eps_ncv 20
+          -eigmin_eps_stability_stop false
+          -output ${CMAKE_CURRENT_BINARY_DIR}/original_mass_restricted.log)
+add_test(NAME original_mass_preconditioned_2d_restricted
+  COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 2
+          $<TARGET_FILE:greville_mass_condition_driver>
+          -spectral_target preconditioned -p 3 -ex 4 -ey 5
+          -restrict_dirichlet true -lx 2 -ly 1
+          -eps_tol 1e-10 -eps_max_it 1000 -eps_ncv 20
+          -eigmin_eps_stability_stop false
+          -output ${CMAKE_CURRENT_BINARY_DIR}/original_mass_preconditioned_restricted.log)
 set_tests_properties(
   greville_tensor_mass_condition
   greville_tensor_mass_preconditioner_condition
+  original_mass_condition_2d_restricted
+  original_mass_preconditioned_2d_restricted
   PROPERTIES TIMEOUT 60)
 add_test(NAME derivative_mass_condition_2d_exact
   COMMAND ${LOR_MPIEXEC_EXECUTABLE} -n 2
