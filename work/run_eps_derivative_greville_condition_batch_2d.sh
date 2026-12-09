@@ -4,14 +4,16 @@ set -euo pipefail
 # Sequential 2D spectral batch for the derivative-space Greville-mass
 # stiffness preconditioner P_DMG.
 #
-# For every (p,Ex,Ey), two separate MPI processes are run in this order:
-#   1. p      : kappa(P_DMG), a standard Hermitian eigenproblem;
-#   2. pinv_k : kappa(P_DMG^{-1} K_s), computed as K_s v=lambda P_DMG v.
+# For every (p,Ex,Ey), the selected targets are run as separate MPI processes:
+#   1. k      : kappa(K_s), a standard Hermitian eigenproblem (optional);
+#   2. p      : kappa(P_DMG), a standard Hermitian eigenproblem;
+#   3. pinv_k : kappa(P_DMG^{-1} K_s), computed as K_s v=lambda P_DMG v.
 # No inverse matrix is formed.  A process must exit (and release all PETSc
 # matrices) before the next target starts.
 #
-# Default sweep (90 independent jobs):
+# Default sweep (90 independent jobs) remains backward compatible:
 #   p = 3,4,5,6,7; Ex=Ey = 4,8,...,1024; targets = p,pinv_k.
+# Use TARGETS_LIST="k p pinv_k" for the complete K/P/P^{-1}K study.
 # Useful overrides:
 #   DEGREES_LIST="3 5 7" SIZES_LIST="16 32 64"
 #   MESHES_LIST="8,16 16,32"       # overrides SIZES_LIST
@@ -80,8 +82,8 @@ for p in "${degrees[@]}"; do
   [[ "$p" =~ ^[2-9][0-9]*$ ]] || die "invalid degree '$p' (expected integer p>=2)"
 done
 for target in "${targets[@]}"; do
-  [[ "$target" == p || "$target" == pinv_k ]] ||
-    die "invalid target '$target' (allowed: p pinv_k)"
+  [[ "$target" == k || "$target" == p || "$target" == pinv_k ]] ||
+    die "invalid target '$target' (allowed: k p pinv_k)"
 done
 for mesh in "${meshes[@]}"; do
   [[ "$mesh" =~ ^[1-9][0-9]*,[1-9][0-9]*$ ]] ||
@@ -194,7 +196,7 @@ run_target() {
       -eigmin_st_ksp_error_if_not_converged true
       -eigmin_st_pc_type gamg
     )
-  else
+  elif [[ "$target" == pinv_k ]]; then
     # K_s v=lambda P v: STSHIFT applies P^{-1}K_s.  Do not use SINVERT here,
     # because a zero-shift inverse transform would solve the denser K_s.
     options+=(
@@ -210,6 +212,14 @@ run_target() {
       -eigmin_st_ksp_max_it "$inner_max_it"
       -eigmin_st_ksp_error_if_not_converged true
       -eigmin_st_pc_type gamg
+    )
+  else
+    # lambda_min/max(K_s): ordinary standard Hermitian problem.  P is still
+    # built by this derivative-Greville batch so source and assembly metadata
+    # remain directly comparable, but EPS does not apply an inverse.
+    options+=(
+      -eigmin_st_type shift
+      -eigmin_eps_smallest_real
     )
   fi
 

@@ -1,7 +1,23 @@
 # Work inputs and scripts
 
-`work/` 保存可迁移到测试机器的几何输入和 shell 工作流。`results/`、`logs/` 与
-各几何的 `batch_summary_*.log` 是运行时产物，不属于算法源码。
+`work/` 保存可迁移到测试机器的几何输入和 shell 工作流。本文是本目录唯一的说明
+入口；功能设计、批处理和远端运行说明均在此维护，不再另建平行 GUIDE/DESIGN 文档。
+`results/`、`logs/` 与各几何的 `batch_summary_*.log` 是运行时产物，不属于算法源码。
+
+## 当前实验优先级
+
+本目录包含当前实验和历史研究资产，文件数量不代表研究优先级：
+
+| 分类 | 当前解释 |
+|---|---|
+| 当前核心 | `run_eps_derivative_greville_condition_batch_2d.sh`、`run_derivative_mass_condition_batch_2d.sh`、`run_original_mass_condition_batch_2d.sh` 及其结果解析器；分别研究 \(P_K/K\)、混合导数质量近似、原始标量 \(P_M/M\) |
+| 支撑/对照 | 求解器、AMG/Jacobi、FD、K-FD、强扩展和内存脚本；用于解释核心预条件器的实际成本 |
+| 基线 | `lor_q1`、Greville/Demko Q1 LOR、高阶 K-GAMG/Jacobi |
+| 待定历史分支 | 所有 `trunc_chol*` 脚本和结果；保留以便复核，但当前不优先推进 |
+| 废案 | 原始次数 `T_p^T K_g T_p` 刚度替代和 row-sum lumping；不得从历史结果恢复为当前算法 |
+
+数学口径与源码映射以仓库根目录 `DEVELOPMENT_GUIDE.md` 为准。新增或修改实验脚本时，
+必须同步维护本表和下方文件职责；未运行、失败或配置不一致的案例不得汇总成成功结果。
 
 ## 文件职责
 
@@ -23,15 +39,12 @@
 | `run_derivative_greville_2d.sh` | 新 derivative-space Greville mass 二维单例 | 支持非正方形 `Ex,Ey` 与物理矩形 `Lx,Ly`；两套混合次数导数空间显式组装 |
 | `run_derivative_greville_1d_sweep.sh` | 新预条件器一维顺序扫描 | 默认 `p={2,3,4,6,8}`、`E={8,16,32,64,128}`，逐例释放后再运行下一例 |
 | `run_derivative_greville_2d_sweep.sh` | 新预条件器二维顺序扫描 | 默认规范中的 p/网格扫描并追加 `(4,7),(7,4)` stride 回归；共享互斥锁避免内存竞争 |
-| `run_eps_derivative_greville_condition_batch_2d.sh` | 新刚度预条件器二维谱条件数批次 | 每个 `(p,Ex,Ey)` 分进程、依次计算 `cond(P_DMG)` 与广义特征值问题 `K_s v=lambda P_DMG v` 的条件数；支持断点续跑、rank 规划和 TSV 汇总 |
+| `run_eps_derivative_greville_condition_batch_2d.sh` | 新刚度预条件器二维谱条件数批次 | 默认计算 `cond(P_DMG)` 与广义 `cond(P_DMG^{-1}K_s)`；设 `TARGETS_LIST="k p pinv_k"` 时同批补充 `cond(K_s)`；逐目标独立进程，支持断点续跑、rank 规划和 TSV 汇总 |
 | `run_derivative_greville_solve_batch_2d.sh` | 新刚度预条件器二维大规模求解对比 | 关闭 EPS/SVD，严格顺序比较左 GMRES+内层 CG/GAMG 与右 FGMRES+内层 CG/GAMG；记录组装、AMG/外层 setup、内外求解、迭代、真实残差、L2 和内存；默认仅生成 manifest |
 | `run_fd_right_fgmres_batch_2d.sh` | Right FGMRES + FD 二维完整批次 | 固定 45 组 `p=3..7,n=4..1024` 与指定 rank 映射，顺序执行、断点续跑并生成完整状态/性能汇总；默认仅 dry-run |
 | `run_fd_left_gmres_batch_2d.sh` | Left GMRES + FD 二维完整批次 | 与右 FD 批次共享 rank、续跑和汇总实现，仅切换为左预条件普通 GMRES；默认仅 dry-run |
 | `run_fd_high_order_k_gmres_batch_2d.sh` | 无新 P 的高阶 K-FD 二维完整批次 | 直接从高阶一维质量/刚度张量因子构造精确 K-FD，左 GMRES，复用相同 45 组 rank/续跑/汇总实现 |
 | `run_fd_high_order_k_right_fgmres_batch_2d.sh` | 右 FGMRES + 高阶 K-FD 二维完整批次 | 与左 K-FD 使用相同张量因子、45 组配置和结果字段，仅切换为右预条件 FGMRES |
-| `FD_RIGHT_FGMRES_BATCH_GUIDE.md` | Right FGMRES + FD 批处理说明 | 运行与筛选、线程和 CPU affinity 检查、输出结构及断点续跑方法 |
-| `FD_LEFT_GMRES_BATCH_GUIDE.md` | Left GMRES + FD 批处理说明 | 左 FD 模式、运行命令、局部补跑和默认输出目录 |
-| `FD_HIGH_ORDER_K_BATCH_GUIDE.md` | 高阶 K-FD 批处理说明 | 张量公式、适用范围、运行命令及输出目录 |
 | `run_direct_k_gmres_gamg_batch_2d.sh` | 不使用新 P 的高阶 K 对照批次 | 从上一批 manifest 逐例继承 p/n、MPI ranks、外层容差和 GAMG 参数，直接以 PCGAMG(K) 预条件左 GMRES；不组装新 P，顺序运行并可断点续跑 |
 | `run_dmg_amg_cycle_diagnostic_p7_n256_2d.sh` | 新 P 的固定 GAMG-cycle 诊断 | 固定 `p=7,n=256²`，顺序运行右 FGMRES + 1/2/3次残差校正V-cycle；记录层次DOF/nnz、复杂度、cycle时间、单cycle残差衰减，并保留 PETSc log/ksp/info 输出 |
 | `make_derivative_greville_solve_comparison_excel.py` | 新 P 与直接 K-GAMG 求解结果工作簿 | 校验三种方法逐例使用相同 ranks/外层容差，生成综合对比、时间/迭代/残差透视表、原始明细和说明 |
@@ -43,7 +56,6 @@
 | `run_pc_comparison_p7_n512_2d.sh` | 上述扩展实验的兼容实现路径 | 保留早期脚本路径；默认参数现已与九组扩展实验一致 |
 | `run_pc_comparison_cube_3d_p4_p7_n32_n64.sh` | `p=4..7,n={32,64}³` 的九种方法对照 | 七种 selected-P 方法加 K-Jacobi/K-GAMG，排除 A4/B5，共 72 cases；默认由 case planner 选择 ranks，且只 dry-run |
 | `run_pc_baseline_high_order_k_p4_p7_n512_n1024_2d.sh` | 与二维扫描对应的高阶 K 基准 | K1 为左 GMRES+Jacobi(K)，K2 为左 GMRES+GAMG(K)；共 16 cases，写入独立结果目录 |
-| `REMOTE_BATCH_GUIDE.md` | 远端 macOS/Linux 构建与批处理清单 | 说明 dry-run、`MPI_RANK`、`MAX_MPI_RANKS`、launcher 覆盖、输出和失败恢复 |
 
 几何文件中的 p/n 注释供用户阅读；解析器只从 knot vectors 推断实际初始值。控制点
 带显式 tensor index，文本书写顺序不影响几何。
@@ -51,6 +63,134 @@
 `run_case.sh` 会比较 C++/CMake 输入和 `build/assembled_driver` 的修改时间。如果源码
 更新后尚未重新构建，它会在启动 MPI 前停止并给出构建命令，避免新脚本向旧程序传入
 其尚不认识的 PETSc 选项。
+
+## 功能说明：T 映射谱实验
+
+### 核心算法
+
+- 刚度主线先用精确 \(D_x,D_y\) 进入
+  \((p-1,p)\oplus(p,p-1)\) 导数空间，再以两套 consistent Greville mass 形成
+  \(P_K\)；
+- 导数质量实验直接比较两个精确混合次数质量块与各自的 \(T^TM_gT\) 近似；
+- 标量质量主线在原始 \((p,p)\) 空间形成
+  \(P_M=T_{(p,p)}^TM_g^{(p,p)}T_{(p,p)}\)，不含导数差分；
+- 单矩阵条件数使用标准 SPD 特征值，预条件后条件数使用广义 SPD 特征值，不显式形成
+  逆或 \(P^{-1}A\)。
+
+### 源代码与脚本
+
+| 目标 | C++ driver | 批处理入口 | 主要输出 |
+|---|---|---|---|
+| \(K,P_K\) 与 \(K/P_K\) | `assembled_driver.cpp` | `run_eps_derivative_greville_condition_batch_2d.sh` | `TARGETS_LIST="k p pinv_k"` 下的两组标准条件数和一组广义条件数 |
+| 混合导数质量块 | `derivative_mass_condition_2d.cpp` | `run_derivative_mass_condition_batch_2d.sh` | exact/Greville 两类二维标准条件数 |
+| 标量 \(M,P_M,M/P_M\) | `greville_mass_condition_driver.cpp` | `run_original_mass_condition_batch_2d.sh` | 三组二维谱结果 |
+
+三组脚本默认覆盖各自声明的 \(p,n\) 网格，逐案例顺序执行，支持断点续跑，并把失败、
+未选择和成功分开记录。原始标量质量和混合导数质量脚本支持 `BATCH_DRY_RUN=1`；
+刚度脚本没有 dry-run，应先用 `DEGREES_LIST`、`SIZES_LIST` 和 `TARGETS_LIST` 缩小到
+单个案例。标准矩形采用 \((0,2)\times(0,1)\)，Dirichlet 版本只限制原始标量/解空间
+自由度，不删除导数空间行。
+
+### 数学口径和限制
+
+`M_{p-1}\approx T^TM_gT` 是一般次数下需要验证的谱近似，不应写成精确恒等式。
+刚度实验的“质量阵”是两个混合次数块的直和，标量质量实验才是普通 \((p,p)\) 质量阵。
+所有 \(M_g\) 都是 P1/Q1 consistent mass；旧的原始空间 \(T_p^TK_gT_p\) 刚度替代和
+row-sum lumping 属于废案。完整公式和尺寸以根目录 `DEVELOPMENT_GUIDE.md` 为准。
+
+## 功能说明：Fast Diagonalization
+
+### 核心算法
+
+FD 对每个方向求广义特征分解
+
+\[
+A_dU_d=B_dU_d\Lambda_d,\qquad U_d^TB_dU_d=I,
+\]
+
+再以方向变换、除以张量特征值和、逆变换应用逆。对当前 \(P_K\)，一维因子是
+
+\[
+A_d=R_d^TD_d^TT_{q,d}^TM_{g,q,d}T_{q,d}D_dR_d,
+\qquad
+B_d=R_d^TT_{p,d}^TM_{g,p,d}T_{p,d}R_d.
+\]
+
+高阶 K-FD 基线则使用精确一维 B-spline 刚度/质量因子。FD 只改变逆的应用方式，
+既不重新定义 \(P_K\)，也不是当前研究主线。
+
+### 源代码与验证
+
+- `include/Solver/FastDiagonalizationPC.hpp`：2D/3D 上下文、算子来源和阶段统计；
+- `src/Solver/FastDiagonalizationPC.cpp`：一维广义特征分解、二维双 slab 通信与 3D
+  复制式诊断实现；
+- `src/Assembly/DerivativeGrevilleStiffness.cpp`：当前 \(P_K\) 的一维 FD 因子；
+- `src/Solver/LinearSolver.cpp`：`right_fgmres_fd`、`left_gmres_fd`、
+  `left_gmres_k_fd`、`right_fgmres_k_fd`；
+- `examples/fast_diagonalization_validation.cpp` 与
+  `fast_diagonalization_mpi_validation.cpp`：显式矩阵残差、布局往返和 MPI 正确性验证。
+
+二维后端复制一维 eigendata，但不 gather 全局二维向量；它在 PETSc Vec、Y slab 和 X
+slab 间使用预先缓存的 `MPI_Alltoallv` 计划。适用范围是实双精度、单张量积 patch、
+全 Dirichlet、单位参数区间和坐标对齐仿射矩形。rank 数不能超过任一方向自由度数。
+三维后端会在每个 rank 复制完整变换向量，只适合中等规模正确性/内存诊断，不能称为
+可扩展 3D FD。
+
+快速验证命令：
+
+```bash
+./build/fast_diagonalization_validation
+mpirun -n 2 ./build/fast_diagonalization_mpi_validation \
+  -p 3 -ex 8 -ey 12 -lx 2 -ly 1
+ctest --test-dir build -R fast_diagonalization --output-on-failure
+```
+
+### 二维 45 组批处理
+
+四个入口分别为：
+
+```bash
+./work/run_fd_right_fgmres_batch_2d.sh
+./work/run_fd_left_gmres_batch_2d.sh
+./work/run_fd_high_order_k_gmres_batch_2d.sh
+./work/run_fd_high_order_k_right_fgmres_batch_2d.sh
+```
+
+默认均只生成计划；增加 `--execute` 后顺序运行。扫描
+`p={3,4,5,6,7}`、`n={4,8,...,1024}`，支持 `--p`、`--n`、`--run-id`、
+`--run-dir`、默认断点续跑和 `--no-resume`。derivative-Greville FD 使用
+`derivative_greville_mass`，高阶 K-FD 使用 `high_order_stiffness_tensor`。公共 rank
+映射为 `n<=64:1`、`128:2`、`256:7`、`512:27`、`1024:56`。
+
+脚本默认固定 OMP/OpenBLAS/MKL/BLIS 为单线程并检查 CPU affinity。输出目录位于
+`work/results/fast_diagonalization_2d/`，每个 run 包含 `manifest.tsv`、覆盖全部 45
+组状态的 `summary.tsv`、`failures.tsv`、`cases/`、`logs/` 和 `status/`。只有模式、
+矩阵来源、rank、FD 生命周期、正收敛原因、真实残差和 L2 字段均有效的结果才可复用；
+失败不阻断后续案例，也不能标成成功。`outer_setup_s` 已包含 FD setup，
+`outer_solve_s` 已包含全部 FD apply，不能重复相加。
+
+## 远端构建与批处理
+
+远端 macOS/Linux 机器先维护 `conf/system_lib_loading.cmake`，然后构建：
+
+```bash
+cmake -S examples -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+```
+
+普通几何批次先 dry-run，再顺序执行，避免共享 CPU/内存：
+
+```bash
+BATCH_DRY_RUN=1 MAX_MPI_RANKS=32 ./work/run_batch_square_2d.sh
+BATCH_DRY_RUN=1 MAX_MPI_RANKS=32 ./work/run_batch_cube_3d.sh
+BATCH_DRY_RUN=1 MAX_MPI_RANKS=32 ./work/run_batch_curved_quadrilateral_2d.sh
+```
+
+`MPI_RANK` 固定所有案例的 rank 数，`MAX_MPI_RANKS` 只限制自动规划，`MPIEXEC` 可改写
+launcher。正式运行应保持 `OMP_NUM_THREADS=1` 及 BLAS 单线程，除非实验明确研究混合
+并行。每个案例保留独立日志；失败后继续，批次最终以非零状态报告。重新运行前可缩小
+案例列表或直接调用 `run_case.sh`。任何远端结果都必须记录实际 ranks、线程、容差和
+配置哈希，不能仅凭文件存在判断成功。
 
 ## 内层 CG 容差扫描
 
@@ -72,6 +212,10 @@ TSV。`INNER_RTOLS` 用空格分隔自定义扫描点；`INNER_ATOL` 默认 `1e-
 掩盖相对容差实验。`SWEEP_P`、`SWEEP_N`、`OUTER_RTOL`、`OUTER_ATOL` 和
 `COMPUTE_L2_ERROR` 也可由环境变量覆盖。结果汇总写入独立 TSV，不覆盖普通批处理。
 
+### 待定 truncated-Cholesky 单算例
+
+以下入口只为复核历史结果保留，不代表当前优先级。
+
 新 tensor 来源通过环境变量传递，不改变 `run_case.sh` 的 8/12 个位置参数：
 
 ```bash
@@ -87,6 +231,11 @@ COMPUTE_SPECTRAL_CONDITION_NUMBER=true EPS_TOL=1e-8 EPS_NCV=100 \
 `TRUNC_CHOL_MAX_MEMORY_BYTES` 设置装配前的保守内存上限（默认 64 GiB）。
 二维和三维批处理中的 `COMPUTE_CONDITION_NUMBER`、EPS/SVD 开关均可由环境变量
 覆盖，并已编码进结果文件名以避免不同配置互相覆盖。
+
+## 历史基线谱实验
+
+以下是传统 LOR/早期 Greville tensor 的基线入口。新实验应优先使用上文三组当前
+T 映射谱脚本，除非目的明确是复核旧数据。
 
 两个专用广义谱测试入口只组装高阶/LOR 矩阵并执行 EPS，不求 PDE 解或 SVD：
 
@@ -119,6 +268,11 @@ SLEPc 相对误差估计已经低于 `1e-2` 时，才会在标准 `eps_tol` 尚�
 `EIGMIN_STABILITY_RESIDUAL` 和 `EIGMIN_STABILITY_MIN_IT` 调整；设
 `-eigmin_eps_stability_stop false` 可完全禁用。结果文件会明确记录采用
 `residual` 还是 `ritz_stability`，以及最终实际相对残差和窗口跨度。
+
+## 待定历史分支：truncated-Cholesky 与其对照
+
+本节保留可复现实验命令，但不再指导当前算法设计。若重新启用该方向，应先更新
+根开发指南中的状态分类。
 
 专用 truncated-Cholesky 扫描使用：
 
@@ -374,14 +528,17 @@ REFINEMENT = p_refine | h_refine | k_refine
 LOR_POINTS = greville | demko
 LOR_PC = left_cg_lu | right_gmres_lu | left_gmres_cg |
          right_gmres_cg | right_fgmres_cg | right_fgmres_amg |
-         right_fgmres_jacobi | right_fgmres_fd | left_gmres_amg | left_gmres_k_jacobi |
+         right_fgmres_jacobi | right_fgmres_fd | left_gmres_fd |
+         left_gmres_k_fd | right_fgmres_k_fd | left_gmres_amg |
+         left_gmres_jacobi | left_gmres_k_jacobi |
          left_gmres_k_gamg | right_gmres_k_gamg |
          left_gmres_fixed_jacobi
 INNER_PC = jacobi | gamg  # 仅用于三个 *_cg 方案
 ```
 
 `right_fgmres_fd` 使用分布式双 slab FD；MPI rank 必须不超过两个方向的
-自由度数。实现和用户运行命令见 `FD_DISTRIBUTED_MPI_DESIGN.md`。
+自由度数。算法、源码、数学和批处理说明统一见下文“功能说明：Fast
+Diagonalization”。
 
 ## 批处理
 

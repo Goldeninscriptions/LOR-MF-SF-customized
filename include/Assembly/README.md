@@ -3,16 +3,22 @@
 Assembly 把与方程无关的 Element 数据转换为 Laplace 离散系统，并负责约束与全局
 编号的组合。
 
+当前研究主线是 `DerivativeGrevilleStiffness.hpp` 与
+`GrevilleMassPreconditioner.hpp` 中的两类 \(T^TM_gT\) 近似。前者作用于
+\((p-1,p)\oplus(p,p-1)\) 导数空间并构造刚度 \(P_K\)；后者作用于原始
+\((p,p)\) 标量空间并构造质量 \(P_M\)。`TruncatedCholeskyTensor.hpp` 保留为待定的
+历史研究分支，`GlobalAssembly.hpp` 和传统 Q1 LOR 是独立基线。
+
 | 文件 | 当前职责 | 主要联系 |
 |---|---|---|
 | `LexicographicOrdering.hpp` | 定义唯一的 `multi_index <-> global_index` 正逆映射；direction 0 最快 | Patch 边界、IEN、DirichletBC 和 refinement 中的张量排列都应调用它 |
 | `DirichletBC.hpp` | 将四条边/六个面上的 boundary `multi_index` 转成分边界及去重后的受约束 `global_index` | 只描述约束拓扑并输出给 `ID`；非零系数由独立 Dirichlet lift 保存 |
 | `LocalAssembly.hpp` | 定义独立的局部矩阵/向量结果，提供三个单项入口和三种含 load 的融合入口 | 只读取 Element 的 `N`、梯度、坐标、权重和 Jacobian determinant |
 | `PreconditionerSide.hpp` | 定义论文默认的左预条件与可选右预条件代数方向 | 被 Solver、IO 与条件数分析共同使用，避免方向标签不一致 |
-| `BandedMassCholesky1D.hpp` | 两类一维质量矩阵、完整带状 Cholesky、因子截断、证书及 `D^T M D` | 不建立稠密逆或稠密系数映射 |
+| `BandedMassCholesky1D.hpp` | 两类一维质量矩阵及待定 truncated-Cholesky 分支所需的带状分解、截断和证书 | 质量装配仍被当前 \(T\) 路线复用；截断研究不是当前主线 |
 | `GrevilleMassPreconditioner.hpp` | 构造 Greville 配点矩阵 `T`、P1 consistent mass `M_g` 与 `T^T M_g T`，并提供 direction-0-fastest 稀疏 Kronecker 组合 | 精确 `M_s` 复用 BandedMass 的 Gauss 装配；高维只组合一维因子 |
 | `DerivativeGrevilleStiffness.hpp` | 显式组装刚度预条件器 `D^T T^T M_g T D` 及二维两套混合次数导数项 | 只消去原始系数空间边界；二维 x-fast；Q1 consistent mass；不使用全局 Kronecker 或显式逆 |
-| `TruncatedCholeskyTensor.hpp` | 仿射 2D/3D tensor 对照与 MPI owned-row `P_k` 装配 | 保持 direction 0 最快；曲边几何明确拒绝 |
+| `TruncatedCholeskyTensor.hpp` | 待定历史分支：仿射 2D/3D tensor 对照与 MPI owned-row `P_k` 装配 | 保留代码与验证，不作为当前 \(T\) 映射算法的一部分 |
 | `GlobalAssembly.hpp` | 定义分布式 PETSc 矩阵/向量结果、高阶/LOR 单项及融合入口、矩阵存储统计，以及显式调用的 SLEPc 条件数分析 | 遍历 IEN 的 assembly halo，但只插入 owned rows；条件数分析不由组装隐式触发 |
 
 `quad_weight` 和 `det_Jac` 在 Element 接口中分开，LocalAssembly 显式计算二者乘积。

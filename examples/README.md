@@ -1,15 +1,20 @@
-# Examples: current assembled driver
+# Examples: drivers and validations
 
-`examples/` 当前只保留一个端到端程序，用它建立后续 matrix-free 和
-sum-factorization 的数值参考。
+`examples/` 同时包含端到端 assembled benchmark、当前 \(T\) 映射主线的独立谱/组装
+driver，以及支撑性求解后端验证。当前研究重点是 derivative-Greville 刚度近似和
+原始标量 Greville 质量近似；FD 与 truncated-Cholesky 测试的存在不代表它们是主线。
 
 | 文件 | 当前职责 |
 |---|---|
 | `CMakeLists.txt` | 支持从项目根构建，也支持用户要求的 `cmake ../examples` 独立入口；生成 drivers 和 validation tests |
 | `assembled_driver.cpp` | 初始化 SLEPc，调用 root-only 集体几何读取，解析 options，并把 2D/3D 分派给 `AssembledLaplaceExperiment`；不实现 refinement、组装或求解 |
+| `greville_mass_condition_driver.cpp` | 原始 \((p,p)\) 标量质量：标准计算 `cond(M)`、`cond(P_M)`，广义计算 `M v=lambda P_M v`；可限制到 Dirichlet 自由子系统 |
+| `derivative_mass_condition_2d.cpp` | 当前刚度分解内部的两个混合次数质量块及其 \(T^TM_gT\) 近似的二维标准条件数 |
 | `derivative_greville_stiffness_1d.cpp` | 一维显式 DMG 组装、GHEP、CG 真残差与 CSV 输出 |
 | `derivative_greville_stiffness_2d.cpp` | 二维混合次数显式 DMG 组装，支持非正方形网格和物理矩形 |
 | `derivative_greville_validation.cpp` | `p=2` 一维精确性、导数表达、二维 stride/能量/几何权重/SPD 校验 |
+| `fast_diagonalization_validation.cpp`、`fast_diagonalization_mpi_validation.cpp` | 支撑性 FD 后端的串行/多 rank 正确性验证，不定义当前核心预条件器 |
+| `truncated_cholesky_1d_test.cpp` | 待定 truncated-Cholesky 历史分支的回归测试 |
 
 ## Driver 对象关系
 
@@ -24,9 +29,9 @@ sum-factorization 的数值参考。
    所有权；
 5. 预计算逐方向 `BSplineBasis1D` Gauss 表，通过 `GlobalAssembly` 组装高阶 K；仅在
    `compute_solution=true` 时融合组装 F，并逐单元加入 `-K_fc g_c` 消元贡献；
-6. `GrevillePointSet|DemkoPointSet -> LORMesh -> LORIEN -> GlobalAssembly`
-   只组装作为预条件器的 Q1 LOR 刚度矩阵；
-7. `compute_solution=true` 时分别调用无预条件和 LOR 预条件 Solver；
+6. 根据 `preconditioner_matrix_source` 组装传统 Q1 LOR、当前 derivative-Greville
+   \(P_K\)，或选择对照/待定来源；
+7. `compute_solution=true` 时调用所选 Solver；无预条件基线可独立关闭；
 8. `compute_l2_error=true` 时调用 `ErrorAnalysis`，
    `compute_condition_number=true` 时显式调用 `GlobalAssembly` 条件数入口；rank 0
    只写实际启用的数值字段。
@@ -81,10 +86,12 @@ mpirun -n 4 ./build/assembled_driver \
 ### LOR options
 
 - `-lor_points greville|demko`；
-- `-preconditioner_matrix_source lor_q1|truncated_cholesky_tensor|greville_mass_tensor|derivative_greville_mass`；最后一项是本轮显式二维导数空间 Greville mass 刚度预条件器，仅接受同次数 `p>=2` 的坐标对齐仿射矩形；
+- `-preconditioner_matrix_source lor_q1|truncated_cholesky_tensor|greville_mass_tensor|derivative_greville_mass|high_order_stiffness_tensor`；`derivative_greville_mass` 是当前二维刚度主线，`greville_mass_tensor` 是标量质量谱路径，`high_order_stiffness_tensor` 是 K-FD 对照，truncated-Cholesky 为待定历史分支；
 - `-lor_pc` 选择完整求解方案：`left_cg_lu|right_gmres_lu|left_gmres_cg|`
-  `right_gmres_cg|right_fgmres_cg|right_fgmres_fd|left_gmres_k_jacobi|`
-  `left_gmres_k_gamg|right_gmres_k_gamg|left_gmres_fixed_jacobi`；默认最后一项；
+  `right_gmres_cg|right_fgmres_cg|right_fgmres_amg|right_fgmres_jacobi|`
+  `right_fgmres_fd|left_gmres_fd|left_gmres_k_fd|right_fgmres_k_fd|`
+  `left_gmres_amg|left_gmres_jacobi|left_gmres_k_jacobi|`
+  `left_gmres_k_gamg|right_gmres_k_gamg|left_gmres_fixed_jacobi`；
 - 预条件方向由方案名称唯一确定；`preconditioner_side` 只作为结果元数据；
 - `-inner_pc jacobi|gamg` 及 `-inner_*` 仅属于三个 `*_cg` 方案；
 - `-fixed_jacobi_steps` 和 `-fixed_jacobi_omega` 仅属于固定线性方案，默认 `4` 和
@@ -95,6 +102,8 @@ mpirun -n 4 ./build/assembled_driver \
 - `right_fgmres_cg` 是方案 A1，允许变化的容差控制内层 CG；
 - `right_fgmres_fd` 以分布式双 slab Fast Diagonalization 精确应用
   `derivative_greville_mass` 的逆；它不启动内层 KSP，也不组装二维 `P`；
+- `left_gmres_fd` 使用同一 FD 应用但采用左预条件 GMRES；两个 `*_k_fd` 模式使用
+  高阶 K 的张量因子作为对照；所有 FD 模式均为支撑性性能路径；
 - `left_gmres_k_jacobi` 直接以 `diag(K)` 作为左预条件子，是不使用 LOR 的参考组；
 - `left_gmres_k_gamg`/`right_gmres_k_gamg` 直接在 K 上构造 PETSc GAMG，分别作为
   左、右预条件参考组，并跳过 K_LOR 组装；
@@ -158,7 +167,7 @@ row pointers 的可移植下界，`memory_bytes` 是当前 PETSc 实现的报告
 质量矩阵接口仍由 Assembly 提供，但该 Laplace Driver 不请求它，因此运行时不会
 产生高阶或 LOR 质量矩阵。
 
-`truncated_cholesky_1d_test` 是快速验收测试，覆盖
+`truncated_cholesky_1d_test` 是待定历史分支的快速回归测试，覆盖
 `(p,k)=(3,1),(4,2),(8,4)`，核对 `D^T M^(p-1) D`、完整 Cholesky
 重构、截断质量/刚度 SPD 和证书：
 

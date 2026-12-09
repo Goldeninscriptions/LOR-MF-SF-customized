@@ -180,7 +180,7 @@ P_M=T_{(p,p)}^TM_g^{(p,p)}T_{(p,p)}.
 | `examples/derivative_mass_condition_2d.cpp` | 比较二维精确混合导数质量与 Greville 近似质量的标准条件数 |
 | `examples/greville_mass_condition_driver.cpp` | 比较原始二维标量 \(M\)、\(P_M\) 和 \(Mv=\lambda P_Mv\) |
 | `examples/assembled_driver.cpp` | 端到端 Laplace 求解、误差和性能入口 |
-| `work/run_eps_derivative_greville_condition_batch_2d.sh` | \(P_K\) 与 \(K/P_K\) 的二维谱批次 |
+| `work/run_eps_derivative_greville_condition_batch_2d.sh` | \(P_K\) 与 \(K/P_K\) 的二维谱批次；显式选择 `TARGETS_LIST="k p pinv_k"` 时同时计算 \(K\) |
 | `work/run_derivative_mass_condition_batch_2d.sh` | 精确混合导数质量与其 \(T^TM_gT\) 近似的二维谱批次 |
 | `work/run_original_mass_condition_batch_2d.sh` | 原始标量 \(M,P_M,M/P_M\) 的二维谱批次 |
 
@@ -197,6 +197,9 @@ P_M=T_{(p,p)}^TM_g^{(p,p)}T_{(p,p)}.
 6. 谱问题不显式形成逆；线性求解必须报告原系统真实相对残差和 L2 误差。
 7. 大批次顺序执行并支持断点续跑；失败或未运行不得标为成功。
 8. 任何性能结论都要同时说明 MPI ranks、线程数、容差、矩阵来源和计时边界。
+9. 每个子目录只以自己的 `README.md` 作为目录级说明入口，不再新增平行的
+   `*GUIDE.md`、`*_DESIGN.md` 或 `*_BATCH*.md`；功能源码旁的 README 必须明确写出
+   核心算法、相关源文件和数学原理/适用边界。
 
 ## 5. 现有工程基线
 

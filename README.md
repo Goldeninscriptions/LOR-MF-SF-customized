@@ -1,318 +1,274 @@
 # LOR-MF-SF customized
 
-面向 `Matrix-free-IGA` 论文的 CPU/MPI 最小原型。当前版本已经贯通普通 B-spline
-高阶 assembled Laplace 系统、Greville/Demko LOR 网格、Q1 LOR 预条件矩阵、两种
-KSP 应用方式、SLEPc 条件数和 L2 误差分析。Matrix-free 与 sum factorization
-尚未实现，当前 assembled 路径是后续优化的正确性基线。
+面向高阶 B-spline 离散的 CPU/MPI 研究原型。当前研究中心是基于 Greville 配置矩阵
+\(T\) 与低阶一致质量阵 \(M_g\) 的分解近似，而不是 truncated-Cholesky 或 FD。
+完整数学定义、源码职责和研究状态以 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)
+为准。
 
-## 当前能力
+## 当前主线
 
-- 2D/3D、单 patch、普通非有理 B-spline 几何；
-- 各方向相同次数、独立 knot vector 和独立 \(n_i\)；
-- 数学正确的 p-/h-/k-refinement；
-- 全边界 Dirichlet 约束；制造解使用精确非零仿射 lift，并在域内叠加正弦/曲边多项式 bubble；
-- 高阶与 LOR Q1 的刚度、质量、荷载独立按需组装；
-- `greville|demko` LOR point set；
-- MPI 方向切片并行组装、分布式 PETSc 矩阵/向量和并行 KSP；
-- 张量支撑驱动的精确 MPIAIJ 逐行预分配、owned-row halo 组装和矩阵存储日志；
-- 几何文件与 p/h/k refinement 仅在 rank 0 执行，refined Patch 广播重建；
-- 十个完整求解方案的名称同时编码预条件方向、外层方法和预条件器；默认
-  `left_gmres_fixed_jacobi` 是固定线性映射；
-- 三个 `*_cg` 方案的内层 CG 可选择 legacy `jacobi` 或 PETSc `gamg`；
-- 求解输出同时记录 setup、完整外层时间，以及嵌套预条件操作的调用数、
-  总/平均迭代数和总/平均时间；
-- 求解、L2 误差和 SLEPc 条件数可独立启用，禁用项不计算也不输出；
-- 串行 case planner 自动计算细化后自由度，并在 macOS/Linux 上按逻辑 CPU 数推荐 MPI ranks；
-- 单算例与自动选择 MPI ranks 的顺序批处理脚本。
-- 固定 case 的内层 CG 容差扫描及迭代、时间、真实残差、L2 误差 TSV 汇总。
+仓库当前研究两类不能混淆的 \(T\) 映射预条件器：
 
-当前不支持 NURBS、周期边界、多 patch、MF/SF 算子或从输入文件指定任意边界函数。
+1. 高阶刚度：在精确导数分解基础上，用两个混合次数导数空间的
+   \(T^TM_gT\) 近似导数质量阵；
+2. 高阶标量质量：直接在原始 \((p,p)\) 空间用 \(T^TM_gT\) 近似 \(M\)。
 
-## 可选 truncated-Cholesky tensor 预条件矩阵
+二维刚度预条件器为
 
-默认矩阵来源仍是 `lor_q1`，所有既有命令保持原行为。轴对齐仿射
-`square_2d`/`cube_3d` 可显式选择新来源：
+\[
+P_K=\frac{L_y}{L_x}(T_xD_xR)^TM_{g,x}(T_xD_xR)
+   +\frac{L_x}{L_y}(T_yD_yR)^TM_{g,y}(T_yD_yR),
+\]
 
-```bash
-PRECONDITIONER_MATRIX_SOURCE=truncated_cholesky_tensor \
-TRUNC_CHOL_K=4 COMPUTE_TRUNCATION_CERTIFICATE=true \
-COMPUTE_SPECTRAL_CONDITION_NUMBER=true COMPUTE_CONDITION_NUMBER=true \
-./work/run_case.sh 1 work/input/square_2d.txt k_refine 8 16,16 \
-  greville left_cg_lu work/results/p8_n16_trunc_k4.log
-```
+其中 \(T_x\) 属于 \((p-1,p)\)，\(T_y\) 属于 \((p,p-1)\)。其内部质量结构是这两个
+导数分量的分块直和，不是普通 \((p,p)\) 标量质量阵。
 
-`TRUNC_CHOL_K=auto`（默认）使用 `ceil(p/2)`。新路径要求 `k` 同时严格
-小于两类质量矩阵的实际半带宽，所以 `p=3` 必须显式使用例如
-`TRUNC_CHOL_K=1`。实现先做完整带状 Cholesky，再按边界保护规则截断
-因子并形成 `L_tilde L_tilde^T`；不截断原质量矩阵，也不建立稠密采样映射。
+二维标量质量预条件器为
 
-直接调用 driver 时使用
-`-preconditioner_matrix_source`、`-trunc_chol_k`、
-`-compute_truncation_certificate`、`-verify_tensor_identity`、
-`-trunc_chol_max_memory_bytes`、`-compute_spectral_condition_number` 以及
-`-eps_tol/-eps_max_it/-eps_ncv`。原 `-compute_condition_number` 仍是 SVD
-奇异值条件数 `kappa_sigma`；EPS 独立报告广义 SPD 问题的
-`kappa_lambda`。新来源会拒绝曲边几何和直接 K-Jacobi/K-GAMG 模式，旧
-Greville/Demko 曲边路径不受影响。
+\[
+P_M=T_{(p,p)}^TM_g^{(p,p)}T_{(p,p)},
+\]
 
-广义 EPS 使用两个独立前缀。默认最大值为 `eigmax_` 下的 Krylov-Schur
-`EPS_LARGEST_REAL`，最小值为 `eigmin_` 下的 `EPS_SMALLEST_REAL`；两者均作用
-于 `M^{-1}A`，只对稀疏 LOR 矩阵 `M` 做内层求解。
-例如可用 `-eigmax_st_ksp_type cg -eigmax_st_pc_type gamg` 与
-`-eigmin_st_ksp_type cg -eigmin_st_pc_type gamg` 分别配置两个内层系统。只有在
-显式实验 shift-and-invert 时才传
-`-eigmin_st_type sinvert -eigmin_eps_target 0 -eigmin_eps_target_magnitude`。
-最小值默认保留标准残差判据，同时增加受误差估计上限保护的长期 Ritz 稳定性判据：
-至少 300 次迭代且最近 100 个有效 Ritz 更新的相对跨度不超过 `5e-6`、SLEPc 相对误差估计低于
-`1e-2` 才提前接受。`eigmin_eps_stability_*` 可调整或关闭该判据，结果会记录采用
-`residual` 还是 `ritz_stability`，并始终输出求解结束后重新计算的实际相对误差。
+这里 \(T_{(p,p)}\) 和 \(M_g^{(p,p)}\) 都属于原始次数空间，不含导数差分。两条路径
+均使用 P1/Q1 consistent mass，不使用 row-sum lumping。
 
-`-verify_tensor_identity` 默认关闭；开启时会独立计时并将完整（未截断）
-Kronecker 刚度与装配的高阶 `K` 对照。内存上限默认 64 GiB；程序会在构造任何
-逐行临时 map 或 PETSc `P` 之前，用包含 AIJ 与临时结构的保守估计执行预检。
+## 研究状态
 
-`-trunc_chol_boundary_protection true|false` 默认 `true`，保持原边界保护规则；
-设为 `false` 时，值空间和导数空间的 Cholesky 因子均严格截断到半带宽 `k`，
-对角元始终保留。结果文件逐方向记录原质量矩阵半带宽、完整/截断因子的实际最大
-非零半带宽、因子 nnz 与删除数。
+| 分类 | 内容 |
+|---|---|
+| 当前核心 | derivative-Greville 刚度近似 \(P_K\)；原始标量质量近似 \(P_M\)；二者的谱性质与实际求解成本 |
+| 支撑能力 | PETSc/SLEPc、显式稀疏组装、AMG/Jacobi/CG、FD、性能和内存统计 |
+| 基线对照 | Greville/Demko Q1 LOR、高阶 \(K\)-GAMG/Jacobi、高阶 \(K\)-FD |
+| 待定 | truncated-Cholesky tensor、matrix-free、sum factorization、一般几何、可扩展 3D FD |
+| 废案 | 以原始空间 \(T_p^TK_gT_p\) 代替当前刚度构造；row-sum lumping |
 
-`right_fgmres_amg` 是 AMG-only 逆作用：右 FGMRES 的每次预条件调用在已组装的
-预条件矩阵 `P` 上执行一次复用的 `KSPPREONLY+PCGAMG`，不会启动内层 CG。它与
-`right_fgmres_cg -inner_pc gamg`（CG+GAMG）是不同算法。
-`right_fgmres_jacobi` 则在同一个所选 `P` 上执行
-`KSPPREONLY+PCJACOBI`，明确使用 `diag(P)^{-1}`，不会使用高阶 `K` 的对角线。
-`left_gmres_amg` 使用同样的 selected-P 直接 GAMG，但外层改为左预条件普通 GMRES；
-结果仍会重算原系统真实残差并计算物理域 L² 误差。
-`right_fgmres_fd` 是二维导数空间 Greville five-matrix 预条件器的 Fast
-Diagonalization 精确逆作用。它只组装四个一维因子并缓存两个一维广义特征分解，
-不组装二维 `P`，每次 `PCSHELL` 应用使用四次 GEMM。当前分布式双 slab 版本支持
-多 rank、实数双精度、全 Dirichlet、`[0,1]^2` 参数域上的坐标对齐仿射
-矩形；不满足条件时明确拒绝运行。
-`-compute_unpreconditioned_solution false` 可只求预条件系统，同时继续计算该解的
-真实残差和物理域 L² 误差；默认仍为 `true`，兼容历史运行。
+FD 只是应用 \(P_K^{-1}\) 或高阶 \(K^{-1}\) 的支撑性后端。二维实现采用分布式双
+slab；三维实现会复制变换向量，只用于中等规模诊断，不能视为可扩展 3D 方案。
+truncated-Cholesky 的源码、测试和历史脚本保留作为研究记录，但不再占据主线位置。
 
-## 构建
+## 核心代码
+
+| 路径 | 职责 |
+|---|---|
+| `include/Assembly/DerivativeGrevilleStiffness.hpp`、`src/Assembly/DerivativeGrevilleStiffness.cpp` | \(D,R,T,M_g,P_K,K\) 的 1D/2D 构造 |
+| `include/Assembly/GrevilleMassPreconditioner.hpp`、`src/Assembly/GrevilleMassPreconditioner.cpp` | 原始标量 \(M,T,M_g,P_M\) 的一维因子与张量组合 |
+| `src/Assembly/GlobalAssembly.cpp` | 高阶 \(K/M/F\)、Dirichlet 消元和 PETSc 稀疏组装 |
+| `src/Solver/GeneralizedConditionNumber.cpp` | SPD 广义特征值条件数，不显式构造逆 |
+| `src/Solver/AssembledLaplaceExperiment.cpp` | 新刚度预条件器与现有 benchmark 的集成 |
+| `src/Solver/LinearSolver.cpp` | 左/右 Krylov 和各种 PC 应用方式 |
+| `examples/derivative_greville_validation.cpp` | 导数、尺寸、索引、能量、边界和 SPD 回归 |
+| `examples/derivative_mass_condition_2d.cpp` | 混合导数质量阵与 \(T^TM_gT\) 的二维谱实验 |
+| `examples/greville_mass_condition_driver.cpp` | 标量 \(M,P_M,M/P_M\) 的二维谱实验 |
+
+更完整的逐文件映射见各目录 README 和
+[DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md#3-核心源码映射)。
+
+## 工程能力与边界
+
+- 2D/3D 单 patch、普通非有理 open-knot B-spline；
+- 各方向独立 knot vector 和单元数，direction 0/x-fast 编号；
+- p/h/k refinement、全边界 Dirichlet、非零仿射 lift；
+- MPI slab 高阶/LOR 组装、PETSc KSP、SLEPc EPS/SVD 和 L2 误差；
+- 谱、求解、误差、内存和阶段时间可独立记录；
+- 大规模脚本默认顺序执行并支持断点续跑。
+
+当前不支持 NURBS、周期边界、多 patch、一般曲边度量下的新 \(T\) 构造，或完整的
+matrix-free/sum-factorization 实现。
+
+## 从全新 clone 构建
+
+复现谱实验需要 CMake 3.18+、C++17 编译器、MPI，以及使用同一 MPI ABI 构建的
+PETSc 和 SLEPc。批处理脚本还使用 Bash、`mpirun`/`mpiexec` 和 `flock`。先下载：
 
 ```bash
-mkdir -p build
-cd build
-cmake ../examples -DCMAKE_BUILD_TYPE=Release
-make -j
+git clone https://github.com/Goldeninscriptions/LOR-MF-SF-customized.git
+cd LOR-MF-SF-customized
 ```
 
-可执行文件为 `build/assembled_driver` 和 `build/case_planner`。新机器首先维护
-`conf/system_lib_loading.cmake`，或用 `SYSTEM_LIB_LOADING_FILE` 指定外部配置。
-
-## 运行
+仓库不会为新机器硬编码 PETSc/SLEPc 路径。复制并修改示例配置，或者使用仓库外的
+机器配置：
 
 ```bash
-./work/run_case.sh \
-  default \
-  work/input/square_2d.txt \
-  k_refine 5 16,16 \
-  greville left_gmres_fixed_jacobi \
-  work/results/example.log
+cp conf/system_lib_loading.linux.example.cmake \
+   conf/system_lib_loading.cmake
+# 编辑其中的 LOR_PETSC_DIR、LOR_PETSC_ARCH、LOR_SLEPC_DIR，
+# 以及与 PETSc ABI 一致的 LOR_MPI_C_COMPILER/LOR_MPI_CXX_COMPILER。
 ```
 
-单算例的第一个参数可写成 `default`，也可由用户强制指定，例如 `8`：
+然后从仓库根目录构建。若配置文件放在仓库外，将第一条命令改为
+`cmake -S . -B build -DSYSTEM_LIB_LOADING_FILE=/absolute/path/to/system_lib_loading.cmake`。
+更完整的机器配置说明见 [conf/README.md](conf/README.md)。
 
 ```bash
-./work/run_case.sh 8 work/input/square_2d.txt \
-  k_refine 5 16,16 greville left_gmres_fixed_jacobi work/results/example_mpi8.log
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
 ```
 
-批处理预览和正式运行：
+至少应生成 `build/assembled_driver`、`build/case_planner` 和
+`build/greville_mass_condition_driver`。核心 derivative-Greville 验证可单独运行：
 
 ```bash
-BATCH_DRY_RUN=1 ./work/run_batch_square_2d.sh
-./work/run_batch_square_2d.sh
+./build/derivative_greville_validation
 ```
 
-`p=4..7,n={512,1024}²` 的九组 selected-P 专用对照使用：
+FD 验证属于支撑后端测试，不代表当前研究优先级：
 
 ```bash
-BATCH_DRY_RUN=1 ./work/run_pc_comparison_p4_p7_n512_n1024_2d.sh
-BATCH_DRY_RUN=0 ./work/run_pc_comparison_p4_p7_n512_n1024_2d.sh
+./build/fast_diagonalization_validation
+mpirun -n 2 ./build/fast_diagonalization_mpi_validation \
+  -p 3 -ex 8 -ey 12 -lx 2 -ly 1
 ```
 
-它分别在 truncated-Cholesky 与 Greville LOR 矩阵上比较 CG+GAMG、直接 GAMG、
-直接 Jacobi，并增加 Greville 一步 CG/Jacobi，以及两类矩阵各自的左 GMRES+GAMG。
-总计 72 个 case。默认外层容差为
-`rtol=1e-6,atol=1e-9`，嵌套 CG 的 `rtol=1e-3`；完整字段说明和资源覆盖方法见
-[work/README.md](work/README.md)。
+## 单算例
 
-不含 A4/B5、但包含高阶 K-Jacobi/K-GAMG 基准的三维 cube 实验覆盖 `p=4..7`
-与 `n={32,64}³`，共 72 个 case：
-
-```bash
-BATCH_DRY_RUN=1 ./work/run_pc_comparison_cube_3d_p4_p7_n32_n64.sh
-BATCH_DRY_RUN=0 ./work/run_pc_comparison_cube_3d_p4_p7_n32_n64.sh
-```
-
-与二维 selected-P 扫描对应的高阶 K-Jacobi/K-GAMG 基准由独立脚本生成，共 16 个
-case：
-
-```bash
-BATCH_DRY_RUN=1 ./work/run_pc_baseline_high_order_k_p4_p7_n512_n1024_2d.sh
-BATCH_DRY_RUN=0 ./work/run_pc_baseline_high_order_k_p4_p7_n512_n1024_2d.sh
-```
-
-每个旧几何批处理脚本都列出了原有求解方案。需要方案 A1 时，在脚本配置区注释
-当前 `left_gmres_fixed_jacobi` 块，并取消注释 `right_fgmres_cg` 块及其内层参数。
-
-另外两个几何分别使用 `run_batch_cube_3d.sh` 和
-`run_batch_curved_quadrilateral_2d.sh`；三个入口共享参数验证与日志执行器，但结果、
-控制台日志和 summary 按几何分目录保存。
-
-在不启动 MPI 的情况下查看细化后的精确自由度和默认 ranks：
-
-```bash
-./build/case_planner \
-  -geometry work/input/square_2d.txt \
-  -refinement k_refine -p 5 -n 128,128
-```
-
-默认策略为每 10000 个全 Dirichlet 自由度使用一个 rank，向上取整且不超过
-检测到的逻辑 CPU 数。`--max-ranks M` 可进一步限制单次规划。批处理配置区接受
-`mpi_rank=default` 或 `mpi_rank=8`；也可用 `MPI_RANK=8` 临时覆盖。仅在 default
-模式下，环境变量 `MAX_MPI_RANKS=M` 才作为自动规划的额外上限。
-
-主程序在 MPI 初始化后立即向控制台日志打印 `actual_mpi_ranks`；成功结束时再次打印
-完成摘要，结果文件中同时保存 `mpi_ranks = ...`。
-
-单算例通过环境变量选择独立功能：
-
-```bash
-COMPUTE_SOLUTION=true \
-COMPUTE_L2_ERROR=true \
-COMPUTE_CONDITION_NUMBER=false \
-./work/run_case.sh default work/input/square_2d.txt \
-  k_refine 5 16,16 greville left_gmres_fixed_jacobi work/results/example.log
-```
-
-批处理在配置区直接设置同名小写变量。L2 要求先启用 solution；条件数与二者独立，
-默认关闭以避免普通批次隐式执行昂贵的四次 SVD。
-
-位置参数 `LOR_PC` 接受 `left_cg_lu`、`right_gmres_lu`、`left_gmres_cg`、
-`right_gmres_cg`、`right_fgmres_cg`、`right_fgmres_amg`、
-`right_fgmres_jacobi`、`right_fgmres_fd`、`left_gmres_amg`、作为参考的 `left_gmres_k_jacobi`、
-`left_gmres_k_gamg`、`right_gmres_k_gamg` 和默认的
-`left_gmres_fixed_jacobi`。两个 K-GAMG 模式直接在高阶 K 上构造一次 AMG 层次，
-不组装 K_LOR；方向由名称唯一确定，结果仍会记录
-`preconditioner_side` 便于筛选。所有模式结束后都重算原方程真实残差；
-`run_case.sh` 末尾四个可选位置参数用于三个 `*_cg` 方案。
-每个方案只接收并记录自身有效的参数：LU 结果中没有 inner/fixed 字段，`*_cg` 没有
-fixed 字段，固定 Jacobi 也没有 inner CG 字段。
-
-FD 多 rank 单算例（rank 数不得超过任一方向自由度数，并显式使用 derivative
-Greville matrix source）：
+端到端高阶 Laplace benchmark 通过公共脚本运行：
 
 ```bash
 PRECONDITIONER_MATRIX_SOURCE=derivative_greville_mass \
 COMPUTE_UNPRECONDITIONED_SOLUTION=false \
 ./work/run_case.sh 4 work/input/square_2d.txt \
-  k_refine 3 16,16 greville right_fgmres_fd work/results/fd_p3_n16.log
+  k_refine 3 16,16 greville right_fgmres_amg \
+  work/results/example_dmg.log
 ```
 
-方案 B 默认固定执行 `m=4, omega=2/3` 的 weighted Jacobi。单算例可用
-`FIXED_JACOBI_STEPS` 和 `FIXED_JACOBI_OMEGA` 覆盖；批处理直接编辑已暴露的方案块。
+`run_case.sh` 会校验 executable 是否过期、matrix source 与 solver mode 是否兼容，
+并把实际 MPI ranks、容差、矩阵来源、残差和计时写入日志。常用矩阵来源是：
 
-三个 `*_cg` 方案的样例默认写为 `inner_pc="jacobi"`；要使用 PETSc GAMG，将所选
-方案块中的值改成 `inner_pc="gamg"`。
+- `derivative_greville_mass`：当前刚度主线；
+- `greville_mass_tensor`：原始标量质量的 EPS/张量实验；
+- `lor_q1`：传统 LOR 基线；
+- `high_order_stiffness_tensor`：高阶 \(K\)-FD 对照；
+- `truncated_cholesky_tensor`：待定历史分支。
 
-旧批处理方案块都显式列出 `outer_rtol`、`outer_atol`、`outer_dtol` 和
-`outer_max_it`。这些值由公共执行器传给单算例，不再只能依赖 `run_case.sh` 的隐藏默认值。
+求解模式与所有环境变量以 `work/run_case.sh` 的校验逻辑和
+[examples/README.md](examples/README.md) 为准，不在此重复维护容易失真的完整枚举。
 
-GAMG 层次在 setup 阶段构造一次并在所有内层调用中复用。性能比较应使用
-`setup_time_seconds + outer_solve_time_seconds`，不能只看内层迭代数。
-K-GAMG 模式目前不支持 `compute_condition_number=true`，但仍统一输出真实相对残差和
-L2 误差。
+## 复现当前两个核心二维谱实验
 
-结果中的 `outer_solve_time_seconds` 是完整外层 `KSPSolve` 时间，已经包含其间所有
-内层 CG 调用；`inner_solve_time_seconds` 是这段时间内内层求解的累计子成本，二者
-不能相加。MPI 计时采用所有 ranks 中的最大 wall time，代表该阶段的关键路径。
+两组实验都使用物理矩形 \((0,2)\times(0,1)\)、每方向相同的 knot spans
+\(n\times n\)、`k_refine` 最高连续性和全 Dirichlet 自由子系统。完整扫描为
+\(p=3,4,5,6,7\) 与 \(n=4,8,\ldots,1024\)。每个目标在独立 MPI 进程中顺序
+执行，前一案例退出并释放 PETSc 对象后才启动下一案例。
 
-## Truncated-Cholesky 二维/三维 sweep
-
-两个新入口默认只生成计划，不启动数值求解：
+先固定 MPI×BLAS 为单线程，避免每个 rank 再启动一组 BLAS 线程：
 
 ```bash
-RUN_ID=tc2d-trial BATCH_DRY_RUN=1 ./work/run_trunc_chol_sweep_2d.sh
-RUN_ID=tc3d-trial BATCH_DRY_RUN=1 ./work/run_trunc_chol_sweep_3d.sh
+export OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
+export MKL_NUM_THREADS=1
+export BLIS_NUM_THREADS=1
+export MKL_DYNAMIC=FALSE
 ```
 
-检查对应 run 目录的 `manifest.tsv` 后，由用户手动使用相同 `RUN_ID` 正式运行：
+### 实验一：高阶刚度 \(K\)、\(P_K\) 和 \(P_K^{-1}K\)
+
+这里的 \(P_K\) 是当前 derivative-Greville 刚度预条件器。先用一个
+\(p=3,n=8\) 小案例检查构建、MPI 和 SLEPc 配置：
 
 ```bash
-RUN_ID=tc2d-trial BATCH_DRY_RUN=0 ./work/run_trunc_chol_sweep_2d.sh
-RUN_ID=tc3d-trial BATCH_DRY_RUN=0 ./work/run_trunc_chol_sweep_3d.sh
+TARGETS_LIST="k p pinv_k" \
+DEGREES_LIST="3" SIZES_LIST="8" \
+MAX_MPI_RANKS=1 RESUME=true CONTINUE_ON_ERROR=false \
+./work/run_eps_derivative_greville_condition_batch_2d.sh
 ```
 
-二维默认覆盖 `p=4..8` 与 `n=4..1024` 的九个网格，三维覆盖 `p=4..8` 与
-`n=4..64` 的五个网格。默认 `SOLVER_MODES="left_gmres_cg_jacobi"`、
-`BOUNDARY_PROTECTION_MODES="true false"`；可用求解方式为
-`lu left_gmres_cg_jacobi right_gmres_cg_jacobi left_gmres_cg_gamg
-right_gmres_cg_gamg cg_jacobi cg_gamg amg`。显式的普通 GMRES 名称分别映射到
-左/右 GMRES + 内层 CG/Jacobi 或 CG/GAMG；短名称 `cg_jacobi`、`cg_gamg` 则保留
-为右 FGMRES 版本。`P_VALUES`、`N_VALUES` 可供用户先做小规模过滤，
-未设置时不会删减规定的完整列表。
-
-为与其他方法使用相同停止精度，专用 sweep 默认显式传递外层
-`rtol=1e-6, atol=1e-9`，以及内层 CG `rtol=atol=1e-6`；这些值会进入配置哈希、
-manifest 命令和结果文件。通用 `run_case.sh` 的历史默认值保持不变。
-
-左普通 GMRES + 内层 CG/Jacobi 的专用扫描可显式选择：
+成功后运行完整 135 个目标：
 
 ```bash
-RUN_ID=left-gmres-cg-jacobi-2d \
-  BATCH_DRY_RUN=1 ./work/run_trunc_chol_sweep_2d.sh
-RUN_ID=left-gmres-cg-jacobi-3d \
-  BATCH_DRY_RUN=1 ./work/run_trunc_chol_sweep_3d.sh
+TARGETS_LIST="k p pinv_k" \
+MAX_MPI_RANKS=56 RESUME=true CONTINUE_ON_ERROR=true \
+./work/run_eps_derivative_greville_condition_batch_2d.sh
 ```
 
-左预条件普通 GMRES 的内部停止准则可能使用预条件残差；分析结果时应以输出中对
-原方程重新计算的 `relative_true_residual` 和物理域 L² 误差为准。
+该脚本的历史默认目标仍是 `p pinv_k`；因此复现完整对比时必须显式写出
+`TARGETS_LIST="k p pinv_k"`。`target` 字段的含义为：
 
-左普通 GMRES + 内层 CG/GAMG 使用独立 `RUN_ID`：
+| target | 实际谱问题 | 报告的条件数 |
+|---|---|---|
+| `k` | 标准 SPD 问题 \(Kv=\lambda v\) | \(\kappa(K)\) |
+| `p` | 标准 SPD 问题 \(P_Kv=\lambda v\) | \(\kappa(P_K)\) |
+| `pinv_k` | 广义 SPD 问题 \(Kv=\lambda P_Kv\) | \(\kappa(P_K^{-1}K)\) |
+
+输出位于：
+
+```text
+work/results/eps_derivative_greville_condition_batch_2d/summary.tsv
+work/results/eps_derivative_greville_condition_batch_2d/failures.tsv
+work/results/eps_derivative_greville_condition_batch_2d/p<P>/n<N>x<N>/*.log
+work/logs/eps_derivative_greville_condition_batch_2d/
+```
+
+### 实验二：高阶标量质量 \(M\)、\(P_M\) 和 \(P_M^{-1}M\)
+
+先预览一个小案例；此命令不启动 MPI：
 
 ```bash
-RUN_ID=left-gmres-cg-gamg-2d SOLVER_MODES="left_gmres_cg_gamg" \
-  BATCH_DRY_RUN=1 ./work/run_trunc_chol_sweep_2d.sh
-RUN_ID=left-gmres-cg-gamg-3d SOLVER_MODES="left_gmres_cg_gamg" \
-  BATCH_DRY_RUN=1 ./work/run_trunc_chol_sweep_3d.sh
+P_LIST="3" N_LIST="8" BATCH_DRY_RUN=1 \
+./work/run_original_mass_condition_batch_2d.sh
 ```
 
-每个 run 目录包含 `manifest.tsv`、稳定的一行一案例 `summary.tsv`、`cases/`、
-`logs/` 和配置哈希成功标记。`RESUME=1` 只跳过结果存在且哈希一致的成功案例；
-失败、超时及残缺结果可重试。内存预检拒绝记录为 `skipped_memory`。正式 sweep
-默认关闭无预条件基线、EPS、SVD 和张量恒等式验证，并按案例顺序执行以避免聚合
-内存峰值。外层求解时间已经包含 PC 应用时间，不可与应用累计时间再次相加。
-`trunc_chol_conservative_memory_estimate_bytes` 是张量预条件矩阵及其装配临时结构的
-保守预检值，不代表整个进程（尤其是高阶 `K`、GAMG 层次或 LU 因子）的全局峰值。
+确认命令后运行该小案例：
 
-针对 truncated-Cholesky + 左 GMRES + 内层 CG/GAMG 的参数研究，使用独立脚本
-`work/run_trunc_chol_gamg_tuning_2d.sh`。它按 `rtol -> threshold -> smooth ->
-transfer` 四阶段运行，默认只生成计划，并为每阶段单独记录 setup、内外迭代、完整
-外层求解时间、真实残差和 L²。具体命令及可覆盖参数见 `work/README.md`；选择参数时
-应优先比较 `T_solve_s`，不能仅比较内层迭代数。
-`p=8,n=1024x1024` 的独立 rtol 扫描入口为
-`work/run_trunc_chol_gamg_rtol_p8_n1024_2d.sh`，默认 dry-run 且不会覆盖较小算例结果。
-更严格的右 FGMRES 诊断组使用
-`work/run_trunc_chol_fgmres_gamg_diagnostic_p8_n1024_2d.sh`，固定 `k=4,bp=true`，
-扫描 `inner_rtol=1e-8..1e-3`，并写入独立 RUN_ID。
+```bash
+P_LIST="3" N_LIST="8" BATCH_DRY_RUN=0 \
+RESUME=1 CONTINUE_ON_ERROR=0 \
+./work/run_original_mass_condition_batch_2d.sh
+```
 
-## 顶层文件和目录
+最后运行完整 135 个目标：
 
-| 路径 | 当前职责 |
+```bash
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_original_mass_condition_batch_2d.sh
+```
+
+质量实验中的三个 target 为：
+
+| target | 实际谱问题 | 报告的条件数 |
+|---|---|---|
+| `m` | 标准 SPD 问题 \(Mv=\lambda v\) | \(\kappa(M)\) |
+| `pm` | 标准 SPD 问题 \(P_Mv=\lambda v\) | \(\kappa(P_M)\) |
+| `pminv_m` | 广义 SPD 问题 \(Mv=\lambda P_Mv\) | \(\kappa(P_M^{-1}M)\) |
+
+输出位于：
+
+```text
+work/results/eps_original_mass_condition_batch_2d/summary.tsv
+work/results/eps_original_mass_condition_batch_2d/p<P>/n<N>x<N>/*.log
+work/logs/eps_original_mass_condition_batch_2d/
+```
+
+两个完整批次都很昂贵，尤其是大 \(p,n\) 下的最小特征值。不要并发启动两组实验。
+中断后使用完全相同的命令即可断点续跑；只有日志存在、目标匹配且
+`eigensolver_status = converged` 的案例才会复用。`MAX_MPI_RANKS` 约束刚度批次的
+自动 rank 规划；质量批次使用脚本内固定的相同 \(n\) rank 映射。两份 summary 都
+保存实际 `mpi_ranks`、极端特征值、条件数、EPS 迭代/误差和时间。
+
+这里写作 \(P^{-1}K\) 或 \(P^{-1}M\) 只是广义谱的简称。代码求解
+\(Kv=\lambda P_Kv\) 与 \(Mv=\lambda P_Mv\)，不会显式构造逆矩阵或普通
+非对称乘积。其他混合导数质量块实验、结果解析器和可覆盖参数见
+[work/README.md](work/README.md)。失败、未运行和不完整日志不得记为成功。
+
+## 结果解释
+
+- 单个 SPD 矩阵的条件数使用标准特征值问题；
+- 预条件后条件数使用广义特征值问题，不形成 \(P^{-1}A\)；
+- `outer_solve_time_seconds` 已包含 PC 应用，不能与 PC 累计时间再次相加；
+- 比较求解效率时，应同时查看 \(P\) 构造、outer setup、outer solve、迭代、真实残差、
+  L2 误差、MPI ranks 和线程配置；
+- 低条件数不自动意味着低 wall time，尤其当预条件器更稠密或应用涉及通信时。
+
+## 目录
+
+| 路径 | 职责 |
 |---|---|
-| `.gitignore` | 忽略 `.DS_Store` 和整个 `build/` 目录 |
-| `CMakeLists.txt` | 定义 `lor_core`、`lor_petsc`、`lor_solver` 和 examples 构建入口 |
-| `DEVELOPMENT_GUIDE.md` | 当前数学范围、真实开发状态、架构约束与下一阶段 |
-| `conf/` | 本机/示例机器配置以及 PETSc、SLEPc 查找逻辑 |
-| `include/` | IO、Mesh、Element、Assembly、Solver 的公开接口 |
-| `src/` | 上述接口的实现 |
-| `examples/` | assembled 实验驱动器和串行 case planner |
-| `work/` | 最小几何输入、单算例脚本、批处理脚本和运行产物 |
+| `DEVELOPMENT_GUIDE.md` | 当前优先级、核心数学、源码映射和实现不变量 |
+| `conf/` | PETSc/SLEPc、编译器和机器配置 |
+| `include/`、`src/` | IO、Mesh、Element、Assembly、Solver 接口和实现 |
+| `examples/` | drivers、validation 和 CTest 定义 |
+| `work/` | 输入、批处理、解析器、结果和历史实验资产 |
 
-每个代码文件的职责和对象关系见各目录 README。完整开发现状见
-`DEVELOPMENT_GUIDE.md`。
+维护原则：代码功能、研究优先级或数学口径改变时，先更新开发指南，再同步根目录和受
+影响模块 README；每个子目录只维护一个 `README.md` 作为说明入口，不另建平行的
+guide/design Markdown；未实际运行的实验不得在文档中写成已有数值结论。

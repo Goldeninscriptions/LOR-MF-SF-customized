@@ -2,12 +2,17 @@
 
 Solver 负责可选线性系统求解、离散解误差和实验编排，不负责组装网格或局部矩阵。
 
+Solver 中的 AMG、Jacobi、CG 和 FD 都是核心 \(T\) 映射矩阵的应用或测量后端，不定义
+预条件器的数学形式。当前数学定义见
+`Assembly/DerivativeGrevilleStiffness.hpp` 与
+`Assembly/GrevilleMassPreconditioner.hpp`；不要根据某个 Solver 模式反推研究优先级。
+
 | 文件 | 当前职责 | 主要联系 |
 |---|---|---|
-| `LinearSolver.hpp` | 定义十二个方向/外层/预条件组合方案、内层 `jacobi|gamg`、AMG/Jacobi-only、固定 Jacobi 参数、两层容差及分阶段统计 | 输入 GlobalAssembly 产生的 K、可选 K_LOR、F；返回 PETSc solution Vec |
+| `LinearSolver.hpp` | 定义当前全部方向/外层/预条件组合方案、内层 `jacobi|gamg`、直接 AMG/Jacobi、FD、固定 Jacobi 参数、两层容差及分阶段统计 | 输入 GlobalAssembly 产生的 K、可选 selected-P、F；返回 PETSc solution Vec |
 | `ErrorAnalysis.hpp` | 声明高阶离散解物理域 L2 误差积分 | MPI 下读取自由系数 halo，并从 Dirichlet lift 恢复受约束系数；各 rank 只积分自己的元素，最后全局归约 |
 | `GeneralizedConditionNumber.hpp` | 声明 MPI 并行的 `EPS_GHEP` 广义谱条件数计算器及极值误差、迭代、原因和计时结果 | 直接消费分布式 SPD 矩阵 A/M；不构造逆、平方根、预条件乘积或稠密矩阵 |
-| `FastDiagonalizationPC.hpp` | 分布式二维 derivative-Greville five-matrix 的 FD 设置与精确逆作用 | rank 0 构造并广播两个一维 `DSYGV` 广义特征分解，以双 slab 重分布和四次 GEMM 作用，不组装二维 P |
+| `FastDiagonalizationPC.hpp` | 支撑性 FD 后端：二维 derivative-Greville 或高阶 K 的张量逆，以及三维诊断接口 | 二维使用双 slab 分布式变换；三维复制全变换向量，仅用于中等规模诊断，不是当前主线或可扩展 3D 声明 |
 | `GrevilleMassPC.hpp` | 将 `T^T M_g T` 封装为 CG 可用的 `PCShell`；逐方向执行带状 `T^{-T}`、三对角 `M_g^{-1}`、带状 `T^{-1}` | 保存逐次外层迭代、逐次 PCApply 三阶段时间/线求解数及因子、工作区、算子内存统计；当前单 rank |
 | `DistributedGrevilleMassPC.hpp` | 提供二维 Greville mass 预条件器的两种 MPI 实现：两次全局 pencil transpose，或沿分区方向传递带宽边界的分布式带状求解 | 提供 spline mass 与 `T^T M_g T` 的矩阵自由张量 `MatShell`；可给 EPS/ST 的 KSP 安装精确 tensor-transpose 逆，并统计应用成本 |
 | `ManufacturedSolution.hpp` | header-only 的物理解 `u=1+sum(x_d)+bubble(x)`、解析源项和精确仿射边界系数 | 轴对齐几何使用张量正弦 bubble，曲边基准使用四个边界多项式因子；实验编排用其生成 source、非零 lift 和 L2 exact function |
@@ -35,5 +40,6 @@ GAMG 层次构造归入 setup 时间，并在同一次外层求解的所有内�
 `left_gmres_k_jacobi` 使用 PETSc `PCJACOBI` 直接预条件 K，不启动 LOR 逆应用。
 `left_gmres_k_gamg` 与 `right_gmres_k_gamg` 使用 PETSc `PCGAMG` 直接从 K 构造层次，
 并分别采用左、右 GMRES；这两个参考模式不组装 K_LOR。
-`right_fgmres_fd` 使用右 FGMRES 和分布式双 slab FD `PCSHELL`，支持多 rank、二维、
-全 Dirichlet、实数双精度和坐标对齐仿射矩形；它不启动嵌套 KSP，也不组装二维 P。
+`right_fgmres_fd`/`left_gmres_fd` 使用分布式双 slab FD `PCSHELL` 应用二维
+derivative-Greville 预条件器；`left_gmres_k_fd`/`right_fgmres_k_fd` 是高阶 K-FD
+对照。它们不启动嵌套 KSP，也不组装二维 P，但均属于支撑性性能分支。
