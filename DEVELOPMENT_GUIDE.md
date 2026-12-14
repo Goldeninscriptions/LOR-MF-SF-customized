@@ -25,7 +25,7 @@ Greville 点上的低阶一致质量阵和配置矩阵 \(T\)，近似高阶 B-sp
 |---|---|---|
 | 当前核心 | derivative-Greville 刚度近似 \(P_K\) | 显式 1D/2D 组装、谱分析和求解集成是主要代码路径 |
 | 当前核心 | Greville 标量质量近似 \(P_M\) | 研究 \(M\)、\(P_M\) 及广义问题 \(Mv=\lambda P_Mv\) |
-| 支撑能力 | 一维最大连续周期 B-spline 与周期标量质量因子 | 已有周期基函数、\(M,T,M_g,T^TM_gT\) 和张量积兼容稀疏表示；尚未接入高维周期 PDE |
+| 支撑能力 | 周期 B-spline 标量质量谱实验 | 已有一维周期基函数与 \(M,T,M_g,T^TM_gT\) 因子，以及二维分布式 MatShell/SLEPc EPS 条件数批次；尚未接入高维周期 PDE |
 | 支撑能力 | EPS/SLEPc、PETSc KSP、AMG/Jacobi/CG | 用于测量和应用核心预条件器，不是新的数学构造 |
 | 支撑能力 | FD 与高阶 \(K\)-FD | 性能与内存对照；二维为分布式实现，三维为中等规模诊断后端 |
 | 基线对照 | Greville/Demko Q1 LOR、高阶 \(K\)-GAMG/Jacobi | 保留用于公平比较，不作为当前新算法 |
@@ -180,8 +180,19 @@ consistent mass，当前周期标量近似仍为
 P_M^{\mathrm{per}}=T^TM_gT.
 \]
 
-均匀网格上的 \(M,M_g,P_M^{\mathrm{per}}\) 应为循环矩阵。此节只定义一维标量质量
-基础；高维周期刚度、边界拓扑、PETSc 求解和谱上界实验仍属待实现，不能写成现有能力。
+均匀网格上的 \(M,M_g,P_M^{\mathrm{per}}\) 应为循环矩阵。二维标量质量谱实验采用
+
+\[
+M^{2D}=M_y\otimes M_x,\qquad
+P_M^{2D}=P_{M,y}^{\mathrm{per}}\otimes P_{M,x}^{\mathrm{per}},
+\]
+
+以分布式 MatShell 应用两个张量算子，并由完整二维 SLEPc EPS 分别求
+\(\kappa(M^{2D})\)、\(\kappa(P_M^{2D})\) 和广义问题
+\(M^{2D}v=\lambda P_M^{2D}v\)。广义 EPS 的 shift/invert 通过周期一维因子的
+循环带状 Woodbury 精确求解来应用 \((P_M^{2D})^{-1}\)，但不以一维极值乘积或
+Fourier 公式代替二维 EPS。该能力仅覆盖张量标量质量谱；高维周期刚度、一般周期
+PDE 边界拓扑和端到端 PDE 求解仍属待实现。
 
 ## 3. 核心源码映射
 
@@ -206,7 +217,7 @@ P_M^{\mathrm{per}}=T^TM_gT.
 | `src/Solver/AssembledLaplaceExperiment.cpp` | 将 `derivative_greville_mass` 接入现有高阶 Laplace benchmark，并保持原边界 lift/误差路径 |
 | `src/Solver/LinearSolver.cpp` | 左/右 Krylov、一次 AMG/Jacobi、内层 CG 等应用方式；这些是后端而非 \(P_K\) 定义 |
 | `src/IO/ExperimentIO.cpp` | 校验 matrix source、solver mode、维度限制并写出统一实验字段 |
-| `include/Solver/DistributedGrevilleMassPC.hpp`、对应 `.cpp` | 原始标量质量 \(P_M\) 的二维分布式张量应用和 MatShell/EPS 支撑 |
+| `include/Solver/DistributedGrevilleMassPC.hpp`、对应 `.cpp` | open 与 periodic 标量质量的二维分布式张量 MatShell；周期广义 EPS 使用循环带状 Woodbury 精确应用 \(P_M^{-1}\) |
 | `include/Solver/FastDiagonalizationPC.hpp`、对应 `.cpp` | 支撑性 FD 后端；二维分布式，三维复制式诊断实现；不是当前研究主线 |
 
 ### 3.3 驱动、验证和批处理
@@ -220,10 +231,12 @@ P_M^{\mathrm{per}}=T^TM_gT.
 | `examples/greville_mass_condition_driver.cpp` | 比较原始二维标量 \(M\)、\(P_M\) 和 \(Mv=\lambda P_Mv\) |
 | `examples/periodic_bspline_1d_test.cpp` | 验证周期 knot、跨周期值/导数、单位分解、直接组装质量阵的循环/SPD 性及二维 Kronecker 可组合性 |
 | `examples/periodic_mass_assembly_benchmark.cpp` | 串行 Release 计时直接周期积分的 1D 因子组装，以及由这些因子显式 Kronecker 展开的 2D/3D 周期质量阵组装 |
+| `examples/periodic_mass_condition_2d.cpp` | 用完整二维 SLEPc EPS 计算周期 \(M\)、\(P_M\) 与广义 \(M/P_M\) 的谱极值和条件数 |
 | `examples/assembled_driver.cpp` | 端到端 Laplace 求解、误差和性能入口 |
 | `work/run_eps_derivative_greville_condition_batch_2d.sh` | \(P_K\) 与 \(K/P_K\) 的二维谱批次；显式选择 `TARGETS_LIST="k p pinv_k"` 时同时计算 \(K\) |
 | `work/run_derivative_mass_condition_batch_2d.sh` | 精确混合导数质量与其 \(T^TM_gT\) 近似的二维谱批次 |
 | `work/run_original_mass_condition_batch_2d.sh` | 原始标量 \(M,P_M,M/P_M\) 的二维谱批次 |
+| `work/run_periodic_mass_condition_2d.sh`、`run_periodic_mass_condition_batch_2d.sh` | 周期标量质量的单例与顺序二维 EPS 批次；默认复用 \(p=3..7,n=4..1024\) 网格并记录当前不支持的 \(n\le p\) 组合 |
 
 `work/` 中其他求解、FD、truncated-Cholesky 和历史批处理是实验资产；其存在不改变
 本节所列研究优先级。
@@ -249,7 +262,7 @@ P_M^{\mathrm{per}}=T^TM_gT.
 
 仓库仍提供二维/三维单 patch、普通非有理 open-knot B-spline、p/h/k refinement、
 全 Dirichlet 消元、MPI slab 组装、PETSc/SLEPc 和制造解误差分析；此外已有一维
-最大连续周期 B-spline 及其标量质量因子。当前不支持 NURBS、高维周期 PDE/边界拓扑、
+最大连续周期 B-spline、其标量质量因子和二维张量标量质量谱实验。当前不支持 NURBS、高维周期 PDE/边界拓扑、
 多 patch、一般曲边度量下的新 \(T\) 预条件器、完整 matrix-free/SF，或可扩展分布式
 3D FD。
 
@@ -269,8 +282,8 @@ ctest --test-dir build --output-on-failure
 
 1. 继续验证 \(M_{\partial}\) 与 \(T^TM_gT\)、\(K\) 与 \(P_K\) 的谱关系；
 2. 继续验证原始标量 \(M\) 与 \(P_M\) 的谱关系，并严格与导数质量结构分开；
-3. 对一维周期 \(M\) 与 \(P_M^{\mathrm{per}}\) 做 \(h/p\) 谱扫描，再决定高维周期
-   张量、周期刚度和求解器的集成顺序；
+3. 运行并分析已准备的二维周期 \(M\)、\(P_M^{\mathrm{per}}\) 与广义问题的
+   \(h/p\) EPS 批次，再决定周期刚度和 PDE 求解器的集成顺序；
 4. 为 \((\alpha M+\beta K)u=b\) 研究组合预条件器
    \(\alpha P_M+\beta P_K\)，但在完成集成和验证前只标记为“待实现”；
 5. 比较显式稀疏应用的组装、内存、PCApply 和端到端时间；
@@ -291,3 +304,9 @@ ctest --test-dir build --output-on-failure
   组装实现。Xeon Platinum 8180、Release、单进程、单线程的 \((p,E)=(3,8)\)
   代表性结果约为 1D `0.04 ms`、2D `0.10 ms`、3D `2.5 ms`；结果只说明当前
   串行小规模实现，不能外推为并行或大规模性能结论。
+- **2026-12-14 二维周期谱补充**：新增 `periodic_mass_condition_2d` 及单例/批处理
+  脚本。二维 \(M\) 与 \(P_M\) 以分布式张量 MatShell 应用，三类条件数均由完整
+  二维 SLEPc EPS 计算；广义 EPS 仅在 shift/invert 内部使用循环带状 Woodbury
+  精确应用周期 \(P_M^{-1}\)。默认扫描沿用上一标量质量实验的
+  \(p=3,\ldots,7\)、\(n=4,8,\ldots,1024\)，当前基础要求 \(n>p\)，其余组合在
+  summary 中明确记为 `unsupported`。正式大批次尚未运行。

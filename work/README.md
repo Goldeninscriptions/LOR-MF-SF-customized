@@ -11,6 +11,7 @@
 | 分类 | 当前解释 |
 |---|---|
 | 当前核心 | `run_eps_derivative_greville_condition_batch_2d.sh`、`run_derivative_mass_condition_batch_2d.sh`、`run_original_mass_condition_batch_2d.sh` 及其结果解析器；分别研究 \(P_K/K\)、混合导数质量近似、原始标量 \(P_M/M\) |
+| 当前周期谱支撑 | `run_periodic_mass_condition_2d.sh`、`run_periodic_mass_condition_batch_2d.sh` | 用完整二维 SLEPc EPS 研究周期 \(M,P_M,P_M^{-1}M\)；批次已准备但尚未正式运行 |
 | 支撑/对照 | 求解器、AMG/Jacobi、FD、K-FD、强扩展和内存脚本；用于解释核心预条件器的实际成本 |
 | 基线 | `lor_q1`、Greville/Demko Q1 LOR、高阶 K-GAMG/Jacobi |
 | 待定历史分支 | 所有 `trunc_chol*` 脚本和结果；保留以便复核，但当前不优先推进 |
@@ -35,6 +36,8 @@
 | `run_greville_mass_condition_2d.sh` | 原 Greville 质量矩阵谱实验的单案例入口 | 仅保留质量矩阵 `T_p^T M_g T_p` 路线，不再包含旧刚度构造 |
 | `run_eps_greville_mass_on_mass_batch_2d.sh` | 变换低阶质量阵及其预条件高阶质量阵的顺序批次 | `p=3..7,n=4..1024`，每例依次计算 `cond(P_M)` 与 `cond(P_M^{-1}M_s)`；完整质量空间、断点续跑、共享互斥锁 |
 | `run_original_mass_condition_batch_2d.sh` | 原始 `(p,p)` 标量质量阵的新谱批次 | 与 `(M+K)u=b` 的 Dirichlet 自由度一致；完整二维 EPS 分别计算 `cond(M)`、`cond(P_m)` 与广义 `cond(P_m^{-1}M)`，默认只 dry-run |
+| `run_periodic_mass_condition_2d.sh` | 周期 `(p,p)` 标量质量谱单例 | 启动 MPI/SLEPc，接受 `m|pm|pminv_m`；默认物理域为 \((0,2)\times(0,1)\) |
+| `run_periodic_mass_condition_batch_2d.sh` | 周期标量质量二维大规模谱批次 | 默认沿用 `p=3..7,n=4..1024` 和三个 target，顺序执行、断点续跑、TSV 汇总；`n<=p` 记为 `unsupported`，默认只 dry-run |
 | `run_derivative_greville_1d.sh` | 新 derivative-space Greville mass 一维单例 | 显式组装 `D,T,M_g,B,P,K_s`，可选 GHEP 与 CG 真残差，输出 CSV |
 | `run_derivative_greville_2d.sh` | 新 derivative-space Greville mass 二维单例 | 支持非正方形 `Ex,Ey` 与物理矩形 `Lx,Ly`；两套混合次数导数空间显式组装 |
 | `run_derivative_greville_1d_sweep.sh` | 新预条件器一维顺序扫描 | 默认 `p={2,3,4,6,8}`、`E={8,16,32,64,128}`，逐例释放后再运行下一例 |
@@ -84,12 +87,25 @@
 | \(K,P_K\) 与 \(K/P_K\) | `assembled_driver.cpp` | `run_eps_derivative_greville_condition_batch_2d.sh` | `TARGETS_LIST="k p pinv_k"` 下的两组标准条件数和一组广义条件数 |
 | 混合导数质量块 | `derivative_mass_condition_2d.cpp` | `run_derivative_mass_condition_batch_2d.sh` | exact/Greville 两类二维标准条件数 |
 | 标量 \(M,P_M,M/P_M\) | `greville_mass_condition_driver.cpp` | `run_original_mass_condition_batch_2d.sh` | 三组二维谱结果 |
+| 周期标量 \(M,P_M,M/P_M\) | `periodic_mass_condition_2d.cpp` | `run_periodic_mass_condition_batch_2d.sh` | 完整二维 EPS 的两组标准谱与一组广义谱 |
 
 三组脚本默认覆盖各自声明的 \(p,n\) 网格，逐案例顺序执行，支持断点续跑，并把失败、
 未选择和成功分开记录。原始标量质量和混合导数质量脚本支持 `BATCH_DRY_RUN=1`；
 刚度脚本没有 dry-run，应先用 `DEGREES_LIST`、`SIZES_LIST` 和 `TARGETS_LIST` 缩小到
 单个案例。标准矩形采用 \((0,2)\times(0,1)\)，Dirichlet 版本只限制原始标量/解空间
 自由度，不删除导数空间行。
+
+周期批次不做 Dirichlet 消元，每方向有 `n` 个周期自由度，总自由度为 `n^2`。先预览：
+
+```bash
+P_LIST="3" N_LIST="8" BATCH_DRY_RUN=1 \
+./work/run_periodic_mass_condition_batch_2d.sh
+```
+
+确认后将 `BATCH_DRY_RUN=0`；完整默认批次去掉 `P_LIST/N_LIST` 覆盖。结果写入
+`work/results/periodic_mass_condition_batch_2d/summary.tsv`，保留 EPS 极值、迭代、
+误差、收敛原因、MPI ranks 和计时。`spectral_backend=slepc_eps_full_2d`，不以
+Fourier 公式或一维极值乘积替代二维 EPS。
 
 ### 数学口径和限制
 

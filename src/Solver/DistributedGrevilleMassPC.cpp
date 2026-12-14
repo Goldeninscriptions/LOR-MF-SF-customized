@@ -39,6 +39,22 @@ struct TridiagonalCholesky
     std::vector<double> subdiagonal;
 };
 
+struct DenseLU
+{
+    int size = 0;
+    std::vector<double> entries;
+    std::vector<int> pivots;
+};
+
+struct CyclicBandInverse
+{
+    BandLU band;
+    std::vector<int> boundary_rows;
+    std::vector<std::vector<std::pair<int, double>>> correction_rows;
+    std::vector<double> woodbury_columns;
+    DenseLU small_factor;
+};
+
 BandLU factor_collocation(const SparseMatrix1D &matrix)
 {
     BandLU factor;
@@ -148,6 +164,160 @@ void solve_Mg(const TridiagonalCholesky &factor, double *line)
     for (int row = size - 2; row >= 0; --row)
         line[row] = (line[row] - factor.subdiagonal[row] *
             line[row + 1]) / factor.diagonal[row];
+}
+
+DenseLU factor_dense(std::vector<double> entries, const int size)
+{
+    DenseLU factor;
+    factor.size = size;
+    factor.entries = std::move(entries);
+    factor.pivots.resize(size);
+    const double tolerance = 64.0 * std::numeric_limits<double>::epsilon();
+    for (int pivot = 0; pivot < size; ++pivot)
+    {
+        int selected = pivot;
+        double magnitude = std::abs(
+            factor.entries[static_cast<std::size_t>(pivot) * size + pivot]);
+        for (int row = pivot + 1; row < size; ++row)
+        {
+            const double candidate = std::abs(
+                factor.entries[static_cast<std::size_t>(row) * size + pivot]);
+            if (candidate > magnitude)
+            {
+                magnitude = candidate;
+                selected = row;
+            }
+        }
+        if (!(magnitude > tolerance))
+            throw std::runtime_error("Cyclic Woodbury factor is singular");
+        factor.pivots[pivot] = selected;
+        if (selected != pivot)
+            for (int column = 0; column < size; ++column)
+                std::swap(factor.entries[
+                    static_cast<std::size_t>(pivot) * size + column],
+                    factor.entries[
+                    static_cast<std::size_t>(selected) * size + column]);
+        const double diagonal = factor.entries[
+            static_cast<std::size_t>(pivot) * size + pivot];
+        for (int row = pivot + 1; row < size; ++row)
+        {
+            double &multiplier = factor.entries[
+                static_cast<std::size_t>(row) * size + pivot];
+            multiplier /= diagonal;
+            for (int column = pivot + 1; column < size; ++column)
+                factor.entries[static_cast<std::size_t>(row) * size + column]
+                    -= multiplier * factor.entries[
+                        static_cast<std::size_t>(pivot) * size + column];
+        }
+    }
+    return factor;
+}
+
+void solve_dense(const DenseLU &factor, double *values)
+{
+    for (int pivot = 0; pivot < factor.size; ++pivot)
+        if (factor.pivots[pivot] != pivot)
+            std::swap(values[pivot], values[factor.pivots[pivot]]);
+    for (int row = 0; row < factor.size; ++row)
+        for (int column = 0; column < row; ++column)
+            values[row] -= factor.entries[
+                static_cast<std::size_t>(row) * factor.size + column] *
+                values[column];
+    for (int row = factor.size - 1; row >= 0; --row)
+    {
+        for (int column = row + 1; column < factor.size; ++column)
+            values[row] -= factor.entries[
+                static_cast<std::size_t>(row) * factor.size + column] *
+                values[column];
+        values[row] /= factor.entries[
+            static_cast<std::size_t>(row) * factor.size + row];
+    }
+}
+
+CyclicBandInverse factor_cyclic_band(const SparseMatrix1D &matrix)
+{
+    const int size = matrix.size();
+    int half_bandwidth = 0;
+    for (int row = 0; row < size; ++row)
+        for (const auto &[column, value] : matrix.rows[row])
+            if (value != 0.0)
+            {
+                const int distance = std::abs(row - column);
+                half_bandwidth = std::max(half_bandwidth,
+                    std::min(distance, size - distance));
+            }
+
+    SparseMatrix1D ordinary;
+    ordinary.rows.resize(size);
+    CyclicBandInverse result;
+    for (int row = 0; row < size; ++row)
+    {
+        bool has_correction = false;
+        for (const auto &entry : matrix.rows[row])
+            if (std::abs(row - entry.first) <= half_bandwidth)
+                ordinary.rows[row].push_back(entry);
+            else
+                has_correction = true;
+        if (has_correction)
+            result.boundary_rows.push_back(row);
+    }
+    result.band = factor_collocation(ordinary);
+    const int rank = static_cast<int>(result.boundary_rows.size());
+    if (rank == 0)
+        return result;
+
+    result.correction_rows.resize(rank);
+    for (int index = 0; index < rank; ++index)
+    {
+        const int row = result.boundary_rows[index];
+        for (const auto &entry : matrix.rows[row])
+            if (std::abs(row - entry.first) > half_bandwidth)
+                result.correction_rows[index].push_back(entry);
+    }
+    result.woodbury_columns.assign(
+        static_cast<std::size_t>(rank) * size, 0.0);
+    for (int column = 0; column < rank; ++column)
+    {
+        double *values = result.woodbury_columns.data() +
+            static_cast<std::size_t>(column) * size;
+        values[result.boundary_rows[column]] = 1.0;
+        solve_T(result.band, values);
+    }
+    std::vector<double> small(static_cast<std::size_t>(rank) * rank, 0.0);
+    for (int row = 0; row < rank; ++row)
+        for (int column = 0; column < rank; ++column)
+        {
+            double value = row == column ? 1.0 : 0.0;
+            const double *woodbury = result.woodbury_columns.data() +
+                static_cast<std::size_t>(column) * size;
+            for (const auto &entry : result.correction_rows[row])
+                value += entry.second * woodbury[entry.first];
+            small[static_cast<std::size_t>(row) * rank + column] = value;
+        }
+    result.small_factor = factor_dense(std::move(small), rank);
+    return result;
+}
+
+void solve_cyclic_band(const CyclicBandInverse &factor, double *line,
+    std::vector<double> &small_work)
+{
+    solve_T(factor.band, line);
+    const int rank = static_cast<int>(factor.boundary_rows.size());
+    if (rank == 0)
+        return;
+    small_work.assign(rank, 0.0);
+    for (int row = 0; row < rank; ++row)
+        for (const auto &entry : factor.correction_rows[row])
+            small_work[row] += entry.second * line[entry.first];
+    solve_dense(factor.small_factor, small_work.data());
+    for (int column = 0; column < rank; ++column)
+    {
+        const double weight = small_work[column];
+        const double *woodbury = factor.woodbury_columns.data() +
+            static_cast<std::size_t>(column) * factor.band.size;
+        for (int row = 0; row < factor.band.size; ++row)
+            line[row] -= woodbury[row] * weight;
+    }
 }
 
 struct Partition
@@ -412,6 +582,10 @@ struct ParallelPCContext
     BandLU Ty;
     TridiagonalCholesky Mx;
     TridiagonalCholesky My;
+    bool periodic_direct = false;
+    CyclicBandInverse Px;
+    CyclicBandInverse Py;
+    std::vector<double> small_work;
     TransposePlan plan;
     std::vector<double> values;
     DistributedGrevillePCStatistics *statistics = nullptr;
@@ -681,10 +855,17 @@ PetscErrorCode apply_parallel_pc(PC pc, Vec input, Vec output)
 
     // All complete x lines are local in the y-slab layout.
     PetscCall(PetscTime(&stage_start));
-    for (int local_y = 0; local_y < context->plan.y.local_count; ++local_y)
-        apply_complete_local(context->Tx, context->Mx,
-            context->values.data() +
-                static_cast<std::size_t>(local_y) * context->plan.nx);
+    if (context->periodic_direct)
+        for (int local_y = 0; local_y < context->plan.y.local_count; ++local_y)
+            solve_cyclic_band(context->Px,
+                context->values.data() +
+                    static_cast<std::size_t>(local_y) * context->plan.nx,
+                context->small_work);
+    else
+        for (int local_y = 0; local_y < context->plan.y.local_count; ++local_y)
+            apply_complete_local(context->Tx, context->Mx,
+                context->values.data() +
+                    static_cast<std::size_t>(local_y) * context->plan.nx);
     PetscCall(PetscTime(&stage_end));
     record.local_direction_seconds = stage_end - stage_start;
 
@@ -693,10 +874,19 @@ PetscErrorCode apply_parallel_pc(PC pc, Vec input, Vec output)
     {
         transpose_forward(context->plan, context->values,
             record.communication_seconds);
-        for (int local_x = 0; local_x < context->plan.x.local_count; ++local_x)
-            apply_complete_local(context->Ty, context->My,
-                context->plan.transposed.data() +
-                    static_cast<std::size_t>(local_x) * context->plan.ny);
+        if (context->periodic_direct)
+            for (int local_x = 0; local_x < context->plan.x.local_count;
+                 ++local_x)
+                solve_cyclic_band(context->Py,
+                    context->plan.transposed.data() +
+                        static_cast<std::size_t>(local_x) * context->plan.ny,
+                    context->small_work);
+        else
+            for (int local_x = 0; local_x < context->plan.x.local_count;
+                 ++local_x)
+                apply_complete_local(context->Ty, context->My,
+                    context->plan.transposed.data() +
+                        static_cast<std::size_t>(local_x) * context->plan.ny);
         transpose_backward(context->plan, context->values,
             record.communication_seconds);
         record.communicated_bytes = static_cast<PetscLogDouble>(
@@ -772,7 +962,13 @@ PetscLogDouble factor_bytes(const ParallelPCContext &context)
         context.Mx.diagonal.capacity() +
         context.Mx.subdiagonal.capacity() +
         context.My.diagonal.capacity() +
-        context.My.subdiagonal.capacity()) * sizeof(double);
+        context.My.subdiagonal.capacity() +
+        context.Px.band.entries.capacity() +
+        context.Py.band.entries.capacity() +
+        context.Px.woodbury_columns.capacity() +
+        context.Py.woodbury_columns.capacity() +
+        context.Px.small_factor.entries.capacity() +
+        context.Py.small_factor.entries.capacity()) * sizeof(double);
 }
 
 PetscLogDouble workspace_bytes(const ParallelPCContext &context)
@@ -920,6 +1116,37 @@ ParallelPCContext *make_parallel_pc_context(const MPI_Comm comm,
     return context;
 }
 
+ParallelPCContext *make_periodic_parallel_pc_context(const MPI_Comm comm,
+    const DistributedPeriodicGrevillePCConfiguration2D &configuration)
+{
+    if (configuration.x_direction == nullptr ||
+        configuration.y_direction == nullptr)
+        throw std::invalid_argument(
+            "Distributed periodic Greville PC directions must not be null");
+    auto *context = new ParallelPCContext();
+    try
+    {
+        context->comm = comm;
+        context->mode = DistributedGrevillePCMode::tensor_transpose;
+        context->periodic_direct = true;
+        context->Px = factor_cyclic_band(
+            configuration.x_direction->transformed_mass);
+        context->Py = factor_cyclic_band(
+            configuration.y_direction->transformed_mass);
+        context->plan = make_transpose_plan(comm,
+            configuration.x_direction->transformed_mass.size(),
+            configuration.y_direction->transformed_mass.size());
+        context->values.resize(static_cast<std::size_t>(
+            context->plan.y.local_count) * context->plan.nx);
+    }
+    catch (...)
+    {
+        delete context;
+        throw;
+    }
+    return context;
+}
+
 } // namespace
 
 PetscErrorCode create_distributed_tensor_mass_2d(const MPI_Comm comm,
@@ -932,10 +1159,32 @@ PetscErrorCode create_distributed_tensor_mass_2d(const MPI_Comm comm,
     PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+PetscErrorCode create_distributed_periodic_tensor_mass_2d(
+    const MPI_Comm comm,
+    const PeriodicGrevilleMassPreconditioner1D &x_direction,
+    const PeriodicGrevilleMassPreconditioner1D &y_direction, Mat *matrix)
+{
+    PetscFunctionBeginUser;
+    PetscCall(create_distributed_tensor_product_2d(comm,
+        x_direction.spline_mass, y_direction.spline_mass, matrix));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 PetscErrorCode create_distributed_tensor_greville_preconditioner_2d(
     const MPI_Comm comm,
     const GrevilleMassPreconditioner1D &x_direction,
     const GrevilleMassPreconditioner1D &y_direction, Mat *matrix)
+{
+    PetscFunctionBeginUser;
+    PetscCall(create_distributed_tensor_product_2d(comm,
+        x_direction.transformed_mass, y_direction.transformed_mass, matrix));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+PetscErrorCode create_distributed_periodic_tensor_greville_preconditioner_2d(
+    const MPI_Comm comm,
+    const PeriodicGrevilleMassPreconditioner1D &x_direction,
+    const PeriodicGrevilleMassPreconditioner1D &y_direction, Mat *matrix)
 {
     PetscFunctionBeginUser;
     PetscCall(create_distributed_tensor_product_2d(comm,
@@ -973,6 +1222,39 @@ PetscErrorCode configure_distributed_greville_pc_2d(
     PetscCall(PCShellSetDestroy(pc, destroy_parallel_pc));
     PetscCall(PCShellSetName(pc,
         distributed_greville_pc_mode_name(configuration->mode)));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+PetscErrorCode configure_distributed_periodic_greville_pc_2d(
+    KSP ksp, void *raw_configuration)
+{
+    PetscFunctionBeginUser;
+    PetscCheck(ksp != nullptr, PETSC_COMM_SELF, PETSC_ERR_ARG_NULL,
+        "KSP must not be null");
+    const MPI_Comm comm = PetscObjectComm(reinterpret_cast<PetscObject>(ksp));
+    auto *configuration =
+        static_cast<DistributedPeriodicGrevillePCConfiguration2D *>(
+            raw_configuration);
+    PetscCheck(configuration != nullptr, comm, PETSC_ERR_ARG_NULL,
+        "Distributed periodic Greville PC configuration must not be null");
+    ParallelPCContext *context = nullptr;
+    try
+    {
+        context = make_periodic_parallel_pc_context(comm, *configuration);
+    }
+    catch (const std::exception &error)
+    {
+        SETERRQ(comm, PETSC_ERR_ARG_WRONG, "%s", error.what());
+    }
+    PetscCall(KSPSetType(ksp, KSPPREONLY));
+    PetscCall(KSPSetErrorIfNotConverged(ksp, PETSC_TRUE));
+    PC pc = nullptr;
+    PetscCall(KSPGetPC(ksp, &pc));
+    PetscCall(PCSetType(pc, PCSHELL));
+    PetscCall(PCShellSetContext(pc, context));
+    PetscCall(PCShellSetApply(pc, apply_parallel_pc));
+    PetscCall(PCShellSetDestroy(pc, destroy_parallel_pc));
+    PetscCall(PCShellSetName(pc, "periodic_tensor_woodbury"));
     PetscFunctionReturn(PETSC_SUCCESS);
 }
 

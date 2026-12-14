@@ -2,6 +2,7 @@
 #define LOR_SOLVER_DISTRIBUTED_GREVILLE_MASS_PC_HPP
 
 #include "Assembly/GrevilleMassPreconditioner.hpp"
+#include "Assembly/PeriodicGrevilleMassPreconditioner.hpp"
 #include "Solver/GrevilleMassPC.hpp"
 #include "Solver/GeneralizedConditionNumber.hpp"
 
@@ -69,11 +70,21 @@ struct DistributedGrevillePCConfiguration2D
     DistributedGrevillePCStatistics *statistics = nullptr;
 };
 
+struct DistributedPeriodicGrevillePCConfiguration2D
+{
+    const PeriodicGrevilleMassPreconditioner1D *x_direction = nullptr;
+    const PeriodicGrevilleMassPreconditioner1D *y_direction = nullptr;
+};
+
 // Create M_y (x) M_x as a distributed MatShell. Rows use contiguous y slabs
 // and complete x lines, matching both parallel preconditioner algorithms.
 PetscErrorCode create_distributed_tensor_mass_2d(MPI_Comm comm,
     const GrevilleMassPreconditioner1D &x_direction,
     const GrevilleMassPreconditioner1D &y_direction, Mat *matrix);
+
+PetscErrorCode create_distributed_periodic_tensor_mass_2d(MPI_Comm comm,
+    const PeriodicGrevilleMassPreconditioner1D &x_direction,
+    const PeriodicGrevilleMassPreconditioner1D &y_direction, Mat *matrix);
 
 // Create P_y (x) P_x, P_d=T_d^T M_g,d T_d, without assembling the
 // multidimensional sparse Kronecker product.
@@ -81,10 +92,21 @@ PetscErrorCode create_distributed_tensor_greville_preconditioner_2d(
     MPI_Comm comm, const GrevilleMassPreconditioner1D &x_direction,
     const GrevilleMassPreconditioner1D &y_direction, Mat *matrix);
 
+PetscErrorCode create_distributed_periodic_tensor_greville_preconditioner_2d(
+    MPI_Comm comm,
+    const PeriodicGrevilleMassPreconditioner1D &x_direction,
+    const PeriodicGrevilleMassPreconditioner1D &y_direction, Mat *matrix);
+
 // Configure an existing KSP with the exact tensor inverse.  This callback has
 // the signature accepted by compute_generalized_condition_number and is used
 // by EPS/ST for the generalized problem Kx=lambda Px.
 PetscErrorCode configure_distributed_greville_pc_2d(
+    KSP ksp, void *raw_configuration);
+
+// Configure the exact inverse of the periodic tensor P.  Each cyclic 1D
+// factor is reduced to an ordinary band solve plus a small Woodbury system;
+// the y solve uses the same distributed tensor transpose as the open case.
+PetscErrorCode configure_distributed_periodic_greville_pc_2d(
     KSP ksp, void *raw_configuration);
 
 // Exploit eig(P_y x P_x)=eig(P_y)eig(P_x), while still obtaining each

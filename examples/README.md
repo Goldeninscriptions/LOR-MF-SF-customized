@@ -17,6 +17,7 @@ driver，以及支撑性求解后端验证。当前研究重点是 derivative-Gr
 | `truncated_cholesky_1d_test.cpp` | 待定 truncated-Cholesky 历史分支的回归测试 |
 | `periodic_bspline_1d_test.cpp` | 一维周期 knot/基函数/质量因子回归：覆盖均匀 \(p=1,\ldots,5\) 及非均匀 knot，验证周期平移、单位分解、导数和、直接质量阵的循环性、SPD、\(p=1\) 精确性及 Kronecker 可组合性 |
 | `periodic_mass_assembly_benchmark.cpp` | 直接周期质量组装微基准：分别形成 1D、2D、3D 显式质量矩阵，只测组装而不测求解或应用 |
+| `periodic_mass_condition_2d.cpp` | 周期二维标量质量谱入口：以分布式张量 MatShell 表示 \(M,P_M\)，用完整二维 SLEPc EPS 求两组标准条件数和一组广义条件数 |
 
 ## Driver 对象关系
 
@@ -70,8 +71,8 @@ make -j
 ctest --test-dir build -R periodic_bspline_1d --output-on-failure
 ```
 
-该测试验证直接周期组装的构造恒等式和张量积兼容性，不等同于已经完成 \(h/p\)
-谱上界扫描或高维周期 PDE 集成。
+该测试验证直接周期组装的构造恒等式和张量积兼容性，不等同于已经运行 \(h/p\)
+大批次或完成高维周期 PDE 集成。
 
 周期质量组装计时入口接受可选的 `degree elements`：
 
@@ -84,6 +85,21 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
 生成；计时包含各方向一维因子构造和 2D/3D 显式稀疏 Kronecker 展开，不包含求解、
 矩阵应用和结果对象析构。输出字段 `assembly_ms` 为中位组装时间。高维结果是从一维
 因子形成显式张量矩阵的小规模串行组装，不代表已经实现一般高维周期单元/Patch 装配。
+
+二维周期谱单例使用完整二维 EPS，而不是一维极值乘积：
+
+```bash
+mpirun -n 1 ./build/periodic_mass_condition_2d \
+  -p 3 -n 8 -spectral_target preconditioned \
+  -eps_tol 1e-10 -eps_max_it 1000 -eps_ncv 20 \
+  -eigmin_eps_stability_stop false \
+  -output /tmp/periodic_mass_p3_n8.log
+```
+
+`spectral_target=mass|preconditioner|preconditioned` 分别计算
+\(\kappa(M)\)、\(\kappa(P_M)\) 与广义 \(\kappa(P_M^{-1}M)\)。周期广义 EPS 的
+内部线性求解使用循环带状 Woodbury 精确应用张量 \(P_M^{-1}\)，结果仍来自完整
+二维 EPS。当前要求 `n>p`。
 
 端到端 assembled driver 示例：
 

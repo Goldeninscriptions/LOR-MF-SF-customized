@@ -37,7 +37,7 @@ P_M=T_{(p,p)}^TM_g^{(p,p)}T_{(p,p)},
 | 分类 | 内容 |
 |---|---|
 | 当前核心 | derivative-Greville 刚度近似 \(P_K\)；原始标量质量近似 \(P_M\)；二者的谱性质与实际求解成本 |
-| 支撑能力 | 一维最大连续周期 B-spline 及周期 \(M,T,M_g,T^TM_gT\)；PETSc/SLEPc、显式稀疏组装、AMG/Jacobi/CG、FD、性能和内存统计 |
+| 支撑能力 | 一维最大连续周期 B-spline、周期 \(M,T,M_g,T^TM_gT\) 及二维周期标量质量 EPS 批次；PETSc/SLEPc、显式稀疏组装、AMG/Jacobi/CG、FD、性能和内存统计 |
 | 基线对照 | Greville/Demko Q1 LOR、高阶 \(K\)-GAMG/Jacobi、高阶 \(K\)-FD |
 | 待定 | truncated-Cholesky tensor、matrix-free、sum factorization、一般几何、可扩展 3D FD |
 | 废案 | 以原始空间 \(T_p^TK_gT_p\) 代替当前刚度构造；row-sum lumping |
@@ -62,6 +62,7 @@ truncated-Cholesky 的源码、测试和历史脚本保留作为研究记录，�
 | `examples/derivative_mass_condition_2d.cpp` | 混合导数质量阵与 \(T^TM_gT\) 的二维谱实验 |
 | `examples/greville_mass_condition_driver.cpp` | 标量 \(M,P_M,M/P_M\) 的二维谱实验 |
 | `examples/periodic_mass_assembly_benchmark.cpp` | 直接周期质量在 1D/2D/3D 显式张量矩阵上的串行组装计时 |
+| `examples/periodic_mass_condition_2d.cpp` | 用完整二维 SLEPc EPS 计算周期 \(M,P_M,M/P_M\) 条件数 |
 
 更完整的逐文件映射见各目录 README 和
 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md#3-核心源码映射)。
@@ -71,6 +72,7 @@ truncated-Cholesky 的源码、测试和历史脚本保留作为研究记录，�
 - 2D/3D 单 patch、普通非有理 open-knot B-spline；
 - 一维最大连续周期 B-spline（简单 knot、\(E>p\)）及可供后续张量积使用的稀疏
   周期质量因子；
+- 二维周期标量质量的分布式张量 MatShell 与标准/广义 SLEPc EPS 谱批次；
 - 各方向独立 knot vector 和单元数，direction 0/x-fast 编号；
 - p/h/k refinement、全边界 Dirichlet、非零仿射 lift；
 - MPI slab 高阶/LOR 组装、PETSc KSP、SLEPc EPS/SVD 和 L2 误差；
@@ -78,8 +80,8 @@ truncated-Cholesky 的源码、测试和历史脚本保留作为研究记录，�
 - 大规模脚本默认顺序执行并支持断点续跑。
 
 当前不支持 NURBS、高维周期 PDE/边界拓扑、多 patch、一般曲边度量下的新 \(T\)
-构造，或完整的 matrix-free/sum-factorization 实现。一维周期基础尚未接入现有
-2D/3D Patch、Dirichlet、PETSc 求解或谱批处理路径。
+构造，或完整的 matrix-free/sum-factorization 实现。周期基础尚未接入现有
+2D/3D Patch、Dirichlet 或端到端 PDE 求解；目前二维周期支持仅限张量标量质量谱。
 
 ## 从全新 clone 构建
 
@@ -245,10 +247,42 @@ work/results/eps_original_mass_condition_batch_2d/p<P>/n<N>x<N>/*.log
 work/logs/eps_original_mass_condition_batch_2d/
 ```
 
-两个完整批次都很昂贵，尤其是大 \(p,n\) 下的最小特征值。不要并发启动两组实验。
+### 实验三：周期标量质量二维 EPS 批次
+
+周期问题不做端点 Dirichlet 消元，每方向有 `n` 个自由度。先预览小案例：
+
+```bash
+P_LIST="3" N_LIST="8" BATCH_DRY_RUN=1 \
+./work/run_periodic_mass_condition_batch_2d.sh
+```
+
+运行小案例或完整默认扫描：
+
+```bash
+P_LIST="3" N_LIST="8" BATCH_DRY_RUN=0 \
+RESUME=1 CONTINUE_ON_ERROR=0 \
+./work/run_periodic_mass_condition_batch_2d.sh
+
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_batch_2d.sh
+```
+
+默认沿用上一标量质量实验的 `p=3..7`、`n=4,8,...,1024` 和
+`m|pm|pminv_m` 三个 target。当前周期基础要求 `n>p`，不满足的组合在 summary
+中记为 `unsupported`。三个条件数均由完整二维 SLEPc EPS 计算；广义问题只在
+shift/invert 内部以循环带状 Woodbury 精确应用 \(P_M^{-1}\)，不以 Fourier 公式或
+一维极值乘积替代 EPS。输出位于：
+
+```text
+work/results/periodic_mass_condition_batch_2d/summary.tsv
+work/results/periodic_mass_condition_batch_2d/p<P>/n<N>x<N>/*.log
+work/logs/periodic_mass_condition_batch_2d/
+```
+
+这些完整批次都很昂贵，尤其是大 \(p,n\) 下的最小特征值。不要并发启动多组实验。
 中断后使用完全相同的命令即可断点续跑；只有日志存在、目标匹配且
 `eigensolver_status = converged` 的案例才会复用。`MAX_MPI_RANKS` 约束刚度批次的
-自动 rank 规划；质量批次使用脚本内固定的相同 \(n\) rank 映射。两份 summary 都
+自动 rank 规划；两个质量批次使用脚本内固定的相同 \(n\) rank 映射。各 summary 都
 保存实际 `mpi_ranks`、极端特征值、条件数、EPS 迭代/误差和时间。
 
 这里写作 \(P^{-1}K\) 或 \(P^{-1}M\) 只是广义谱的简称。代码求解
