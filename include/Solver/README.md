@@ -11,10 +11,10 @@ Solver 中的 AMG、Jacobi、CG 和 FD 都是核心 \(T\) 映射矩阵的应用�
 |---|---|---|
 | `LinearSolver.hpp` | 定义当前全部方向/外层/预条件组合方案、内层 `jacobi|gamg`、直接 AMG/Jacobi、FD、固定 Jacobi 参数、两层容差及分阶段统计 | 输入 GlobalAssembly 产生的 K、可选 selected-P、F；返回 PETSc solution Vec |
 | `ErrorAnalysis.hpp` | 声明高阶离散解物理域 L2 误差积分 | MPI 下读取自由系数 halo，并从 Dirichlet lift 恢复受约束系数；各 rank 只积分自己的元素，最后全局归约 |
-| `GeneralizedConditionNumber.hpp` | 声明 MPI 并行的 `EPS_GHEP` 广义谱条件数计算器及极值误差、迭代、原因和计时结果 | 直接消费分布式 SPD 矩阵 A/M；不构造逆、平方根、预条件乘积或稠密矩阵 |
+| `GeneralizedConditionNumber.hpp` | 声明 MPI 并行的 `EPS_HEP/EPS_GHEP` 谱条件数计算器及极值误差、迭代、原因和计时结果；标准问题可给最小值传入 KSP 配置回调 | 直接消费分布式 SPD 矩阵 A/M；回调只配置逆作用，不构造逆、平方根、预条件乘积或稠密矩阵 |
 | `FastDiagonalizationPC.hpp` | 支撑性 FD 后端：二维 derivative-Greville 或高阶 K 的张量逆，以及三维诊断接口 | 二维使用双 slab 分布式变换；三维复制全变换向量，仅用于中等规模诊断，不是当前主线或可扩展 3D 声明 |
 | `GrevilleMassPC.hpp` | 将 `T^T M_g T` 封装为 CG 可用的 `PCShell`；逐方向执行带状 `T^{-T}`、三对角 `M_g^{-1}`、带状 `T^{-1}` | 保存逐次外层迭代、逐次 PCApply 三阶段时间/线求解数及因子、工作区、算子内存统计；当前单 rank |
-| `DistributedGrevilleMassPC.hpp` | 提供二维 Greville mass 预条件器的两种 MPI 实现：两次全局 pencil transpose，或沿分区方向传递带宽边界的分布式带状求解 | 提供 spline mass 与 `T^T M_g T` 的矩阵自由张量 `MatShell`；可给 EPS/ST 的 KSP 安装精确 tensor-transpose 逆，并统计应用成本 |
+| `DistributedGrevilleMassPC.hpp` | 提供二维 Greville mass 预条件器的两种 MPI 实现，以及周期循环带状 Woodbury 张量逆 | 提供 spline mass 与 `T^T M_g T` 的矩阵自由张量 `MatShell`；周期配置可选择精确应用张量 `M^{-1}` 或 `P_M^{-1}` |
 | `ManufacturedSolution.hpp` | header-only 的物理解 `u=1+sum(x_d)+bubble(x)`、解析源项和精确仿射边界系数 | 轴对齐几何使用张量正弦 bubble，曲边基准使用四个边界多项式因子；实验编排用其生成 source、非零 lift 和 L2 exact function |
 | `AssembledLaplaceExperiment.hpp` | 声明完整 assembled 实验编排入口 | 接受最小几何/options；root refinement 后依次调用 Mesh、Assembly 和其他 Solver 模块 |
 

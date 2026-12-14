@@ -51,7 +51,9 @@ struct GeneralizedConditionResult
 //   -eigmin_st_type sinvert -eigmin_eps_target 0
 //   -eigmin_eps_target_magnitude
 //
-// explicitly selects zero-shift shift-and-invert if it is ever desired.
+// explicitly selects zero-shift shift-and-invert. For a standard problem,
+// supplying configure_ksp makes this the programmatic default for eigmin;
+// the callback must then configure an exact or suitable inverse of A.
 // The smallest solve also supports a guarded long-window stability test:
 //
 //   -eigmin_eps_stability_stop <bool>
@@ -73,7 +75,9 @@ PetscErrorCode compute_generalized_condition_number(Mat A, Mat M,
 // requested.
 PetscErrorCode compute_standard_condition_number(Mat A,
     PetscReal eps_tolerance, PetscInt max_iterations,
-    PetscInt subspace_dimension, GeneralizedConditionResult *result);
+    PetscInt subspace_dimension, GeneralizedConditionResult *result,
+    GeneralizedConditionKSPConfigurator configure_ksp = nullptr,
+    void *configure_ksp_context = nullptr);
 
 } // namespace lor
 

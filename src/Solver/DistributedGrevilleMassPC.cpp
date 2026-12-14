@@ -1126,16 +1126,21 @@ ParallelPCContext *make_periodic_parallel_pc_context(const MPI_Comm comm,
     auto *context = new ParallelPCContext();
     try
     {
+        const bool use_spline_mass = configuration.factor ==
+            DistributedPeriodicTensorFactor::spline_mass;
+        const auto &x_factor = use_spline_mass ?
+            configuration.x_direction->spline_mass :
+            configuration.x_direction->transformed_mass;
+        const auto &y_factor = use_spline_mass ?
+            configuration.y_direction->spline_mass :
+            configuration.y_direction->transformed_mass;
         context->comm = comm;
         context->mode = DistributedGrevillePCMode::tensor_transpose;
         context->periodic_direct = true;
-        context->Px = factor_cyclic_band(
-            configuration.x_direction->transformed_mass);
-        context->Py = factor_cyclic_band(
-            configuration.y_direction->transformed_mass);
-        context->plan = make_transpose_plan(comm,
-            configuration.x_direction->transformed_mass.size(),
-            configuration.y_direction->transformed_mass.size());
+        context->Px = factor_cyclic_band(x_factor);
+        context->Py = factor_cyclic_band(y_factor);
+        context->plan = make_transpose_plan(
+            comm, x_factor.size(), y_factor.size());
         context->values.resize(static_cast<std::size_t>(
             context->plan.y.local_count) * context->plan.nx);
     }
@@ -1254,7 +1259,10 @@ PetscErrorCode configure_distributed_periodic_greville_pc_2d(
     PetscCall(PCShellSetContext(pc, context));
     PetscCall(PCShellSetApply(pc, apply_parallel_pc));
     PetscCall(PCShellSetDestroy(pc, destroy_parallel_pc));
-    PetscCall(PCShellSetName(pc, "periodic_tensor_woodbury"));
+    PetscCall(PCShellSetName(pc,
+        configuration->factor == DistributedPeriodicTensorFactor::spline_mass ?
+            "periodic_mass_tensor_woodbury" :
+            "periodic_preconditioner_tensor_woodbury"));
     PetscFunctionReturn(PETSC_SUCCESS);
 }
 

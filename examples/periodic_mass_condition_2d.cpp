@@ -103,19 +103,32 @@ PetscErrorCode run()
         MPI_DOUBLE, MPI_MAX, comm));
 
     lor::GeneralizedConditionResult result;
+    lor::DistributedPeriodicGrevillePCConfiguration2D configuration;
+    configuration.x_direction = &x_direction;
+    configuration.y_direction = &y_direction;
     if (spectral_target == "mass")
+    {
+        configuration.factor =
+            lor::DistributedPeriodicTensorFactor::spline_mass;
         PetscCall(lor::compute_standard_condition_number(high_operator,
             eps_tolerance, eps_max_iterations, eps_subspace_dimension,
-            &result));
+            &result, lor::configure_distributed_periodic_greville_pc_2d,
+            &configuration));
+    }
     else if (spectral_target == "preconditioner")
+    {
+        configuration.factor =
+            lor::DistributedPeriodicTensorFactor::transformed_mass;
         PetscCall(lor::compute_standard_condition_number(
             transformed_preconditioner, eps_tolerance,
-            eps_max_iterations, eps_subspace_dimension, &result));
+            eps_max_iterations, eps_subspace_dimension, &result,
+            lor::configure_distributed_periodic_greville_pc_2d,
+            &configuration));
+    }
     else
     {
-        lor::DistributedPeriodicGrevillePCConfiguration2D configuration;
-        configuration.x_direction = &x_direction;
-        configuration.y_direction = &y_direction;
+        configuration.factor =
+            lor::DistributedPeriodicTensorFactor::transformed_mass;
         PetscCall(lor::compute_generalized_condition_number(high_operator,
             transformed_preconditioner, eps_tolerance,
             eps_max_iterations, eps_subspace_dimension, &result,
@@ -155,6 +168,10 @@ PetscErrorCode run()
                << (standard_problem ? "not_applicable" :
                    "M v = lambda P_m v") << '\n'
                << "spectral_backend = slepc_eps_full_2d\n"
+               << "eps_min_spectral_transform = "
+               << (standard_problem ? "zero_shift_invert_exact_tensor" :
+                   "shift_exact_metric_inverse") << '\n'
+               << "eps_max_spectral_transform = shift\n"
                << "operator_representation = distributed_tensor_matshell\n"
                << "p = " << degree << '\n'
                << "n = " << elements << ',' << elements << '\n'

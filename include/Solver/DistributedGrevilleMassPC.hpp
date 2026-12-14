@@ -70,10 +70,18 @@ struct DistributedGrevillePCConfiguration2D
     DistributedGrevillePCStatistics *statistics = nullptr;
 };
 
+enum class DistributedPeriodicTensorFactor
+{
+    spline_mass,
+    transformed_mass
+};
+
 struct DistributedPeriodicGrevillePCConfiguration2D
 {
     const PeriodicGrevilleMassPreconditioner1D *x_direction = nullptr;
     const PeriodicGrevilleMassPreconditioner1D *y_direction = nullptr;
+    DistributedPeriodicTensorFactor factor =
+        DistributedPeriodicTensorFactor::transformed_mass;
 };
 
 // Create M_y (x) M_x as a distributed MatShell. Rows use contiguous y slabs
@@ -103,9 +111,10 @@ PetscErrorCode create_distributed_periodic_tensor_greville_preconditioner_2d(
 PetscErrorCode configure_distributed_greville_pc_2d(
     KSP ksp, void *raw_configuration);
 
-// Configure the exact inverse of the periodic tensor P.  Each cyclic 1D
-// factor is reduced to an ordinary band solve plus a small Woodbury system;
-// the y solve uses the same distributed tensor transpose as the open case.
+// Configure the exact inverse of the selected periodic tensor M or P. Each
+// cyclic 1D factor is reduced to an ordinary band solve plus a small Woodbury
+// system; the y solve uses the same distributed tensor transpose as the open
+// case.
 PetscErrorCode configure_distributed_periodic_greville_pc_2d(
     KSP ksp, void *raw_configuration);
 

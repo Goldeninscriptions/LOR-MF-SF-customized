@@ -78,6 +78,14 @@ add_test(NAME periodic_mass_condition_2d
   COMMAND $<TARGET_FILE:periodic_mass_condition_2d>
           -spectral_target preconditioned -p 3 -n 8 -lx 2 -ly 1
           -output ${CMAKE_CURRENT_BINARY_DIR}/periodic_mass_condition_2d.log)
+add_test(NAME periodic_mass_condition_2d_mass_shift_invert
+  COMMAND $<TARGET_FILE:periodic_mass_condition_2d>
+          -spectral_target mass -p 3 -n 8 -lx 2 -ly 1
+          -output ${CMAKE_CURRENT_BINARY_DIR}/periodic_mass_condition_2d_mass.log)
+add_test(NAME periodic_mass_condition_2d_preconditioner_shift_invert
+  COMMAND $<TARGET_FILE:periodic_mass_condition_2d>
+          -spectral_target preconditioner -p 3 -n 8 -lx 2 -ly 1
+          -output ${CMAKE_CURRENT_BINARY_DIR}/periodic_mass_condition_2d_preconditioner.log)
 add_test(NAME greville_mass_preconditioner
   COMMAND greville_mass_preconditioner_test)
 add_test(NAME greville_mass_pc_application

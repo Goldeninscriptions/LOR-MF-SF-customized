@@ -80,6 +80,11 @@ export MKL_NUM_THREADS=${MKL_NUM_THREADS:-1}
 export BLIS_NUM_THREADS=${BLIS_NUM_THREADS:-1}
 export MKL_DYNAMIC=${MKL_DYNAMIC:-FALSE}
 read -r -a mpi_extra_args <<< "${MPIEXEC_EXTRA_ARGS:-}"
+if [[ "$requested_target" == "pminv_m" ]]; then
+  eigmin_transform_args=(-eigmin_st_type shift -eigmin_eps_smallest_real)
+else
+  eigmin_transform_args=(-eigmin_st_type sinvert -eigmin_eps_target 0 -eigmin_eps_target_magnitude)
+fi
 mkdir -p "$(dirname "$result_file")"
 echo "[run] periodic mass p=$degree n=${elements}x${elements} target=$requested_target backend=slepc_eps_full_2d ranks=$mpi_ranks output=$result_file"
 "$mpi_launcher" "${mpi_extra_args[@]}" -n "$mpi_ranks" "$driver" \
@@ -88,8 +93,7 @@ echo "[run] periodic mass p=$degree n=${elements}x${elements} target=$requested_
   -lx "$lx" -ly "$ly" \
   -eps_tol "$eps_tol" -eps_max_it "$eps_max_it" -eps_ncv "$eps_ncv" \
   -eigmax_st_type shift \
-  -eigmin_st_type shift \
-  -eigmin_eps_smallest_real \
+  "${eigmin_transform_args[@]}" \
   -eigmin_eps_stability_stop true \
   -eigmin_eps_stability_window "$stability_window" \
   -eigmin_eps_stability_tol "$stability_tol" \

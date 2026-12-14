@@ -189,10 +189,13 @@ P_M^{2D}=P_{M,y}^{\mathrm{per}}\otimes P_{M,x}^{\mathrm{per}},
 
 以分布式 MatShell 应用两个张量算子，并由完整二维 SLEPc EPS 分别求
 \(\kappa(M^{2D})\)、\(\kappa(P_M^{2D})\) 和广义问题
-\(M^{2D}v=\lambda P_M^{2D}v\)。广义 EPS 的 shift/invert 通过周期一维因子的
-循环带状 Woodbury 精确求解来应用 \((P_M^{2D})^{-1}\)，但不以一维极值乘积或
-Fourier 公式代替二维 EPS。该能力仅覆盖张量标量质量谱；高维周期刚度、一般周期
-PDE 边界拓扑和端到端 PDE 求解仍属待实现。
+\(M^{2D}v=\lambda P_M^{2D}v\)。两个标准问题的最小特征值使用零位移
+shift-and-invert，并分别通过周期一维因子的循环带状 Woodbury 精确应用
+\((M^{2D})^{-1}\) 或 \((P_M^{2D})^{-1}\)；最大特征值仍用普通 shift 变换。
+广义问题在 EPS/ST 内层精确应用 \((P_M^{2D})^{-1}\)。这些逆只作为谱变换的
+求解器动作，不显式形成逆矩阵，也不以一维极值乘积或 Fourier 公式代替完整二维
+EPS。该能力仅覆盖张量标量质量谱；高维周期刚度、一般周期 PDE 边界拓扑和端到端
+PDE 求解仍属待实现。
 
 ## 3. 核心源码映射
 
@@ -213,11 +216,11 @@ PDE 边界拓扑和端到端 PDE 求解仍属待实现。
 
 | 文件 | 当前职责 |
 |---|---|
-| `include/Solver/GeneralizedConditionNumber.hpp`、`src/Solver/GeneralizedConditionNumber.cpp` | SLEPc `EPS_GHEP` 极值、误差、计时及最小 Ritz 长窗口稳定性判据 |
+| `include/Solver/GeneralizedConditionNumber.hpp`、`src/Solver/GeneralizedConditionNumber.cpp` | SLEPc `EPS_HEP/EPS_GHEP` 极值、误差、计时及最小 Ritz 长窗口稳定性判据；标准最小值可由回调配置零位移 shift-and-invert |
 | `src/Solver/AssembledLaplaceExperiment.cpp` | 将 `derivative_greville_mass` 接入现有高阶 Laplace benchmark，并保持原边界 lift/误差路径 |
 | `src/Solver/LinearSolver.cpp` | 左/右 Krylov、一次 AMG/Jacobi、内层 CG 等应用方式；这些是后端而非 \(P_K\) 定义 |
 | `src/IO/ExperimentIO.cpp` | 校验 matrix source、solver mode、维度限制并写出统一实验字段 |
-| `include/Solver/DistributedGrevilleMassPC.hpp`、对应 `.cpp` | open 与 periodic 标量质量的二维分布式张量 MatShell；周期广义 EPS 使用循环带状 Woodbury 精确应用 \(P_M^{-1}\) |
+| `include/Solver/DistributedGrevilleMassPC.hpp`、对应 `.cpp` | open 与 periodic 标量质量的二维分布式张量 MatShell；周期 EPS 可选择循环带状 Woodbury 精确应用 \(M^{-1}\) 或 \(P_M^{-1}\) |
 | `include/Solver/FastDiagonalizationPC.hpp`、对应 `.cpp` | 支撑性 FD 后端；二维分布式，三维复制式诊断实现；不是当前研究主线 |
 
 ### 3.3 驱动、验证和批处理
@@ -236,7 +239,9 @@ PDE 边界拓扑和端到端 PDE 求解仍属待实现。
 | `work/run_eps_derivative_greville_condition_batch_2d.sh` | \(P_K\) 与 \(K/P_K\) 的二维谱批次；显式选择 `TARGETS_LIST="k p pinv_k"` 时同时计算 \(K\) |
 | `work/run_derivative_mass_condition_batch_2d.sh` | 精确混合导数质量与其 \(T^TM_gT\) 近似的二维谱批次 |
 | `work/run_original_mass_condition_batch_2d.sh` | 原始标量 \(M,P_M,M/P_M\) 的二维谱批次 |
-| `work/run_periodic_mass_condition_2d.sh`、`run_periodic_mass_condition_batch_2d.sh` | 周期标量质量的单例与顺序二维 EPS 批次；默认复用 \(p=3..7,n=4..1024\) 网格并记录当前不支持的 \(n\le p\) 组合 |
+| `work/run_periodic_mass_condition_2d.sh`、`run_periodic_mass_condition_batch_2d.sh` | 周期标量质量的单例与通用顺序二维 EPS 批次；默认复用 \(p=3..7,n=4..1024\) 网格并记录当前不支持的 \(n\le p\) 组合 |
+| `work/run_periodic_mass_condition_shift_invert_batch_2d.sh` | 固定复跑完整 135 组合的 shift-and-invert 对照入口；写入独立结果/日志目录并快照旧 summary，不修改首批结果 |
+| `work/create_periodic_mass_condition_excel.py` | 校验新周期批次 135 行状态并生成格式化 Excel，汇总条件数、谱精度、时间、稀疏度、\(h\)-不变性及新旧共同有效结果差异 |
 
 `work/` 中其他求解、FD、truncated-Cholesky 和历史批处理是实验资产；其存在不改变
 本节所列研究优先级。
@@ -309,4 +314,26 @@ ctest --test-dir build --output-on-failure
   二维 SLEPc EPS 计算；广义 EPS 仅在 shift/invert 内部使用循环带状 Woodbury
   精确应用周期 \(P_M^{-1}\)。默认扫描沿用上一标量质量实验的
   \(p=3,\ldots,7\)、\(n=4,8,\ldots,1024\)，当前基础要求 \(n>p\)，其余组合在
-  summary 中明确记为 `unsupported`。正式大批次尚未运行。
+  summary 中明确记为 `unsupported`；首批运行及后续收敛修复见下一条。
+- **2026-12-14 二维周期谱收敛修复**：首批大规模结果中 9 个标准问题的最小值
+  搜索达到 `EPS_MAX_IT`，114 个案例成功、12 个 \(n\le p\) 组合按设计不支持，
+  且全部广义问题均完成。标准 \(M\) 与 \(P_M\) 的最小
+  特征值改用零位移 shift-and-invert，分别使用周期张量 \(M^{-1}\) 与
+  \(P_M^{-1}\) 的循环带状 Woodbury 精确动作；最大值和广义问题口径不变。
+  Ritz 长窗口稳定性提前停止仍保留，因为实验目标是谱极值及条件数，同时日志继续
+  独立记录特征值稳定跨度和特征对相对残差。原失败点 \((p,n,target)=(7,128,P_M)\)
+  与 \((7,256,M)\) 的定点复测均在最小值 2 次 EPS 迭代内完成；后者所得条件数与
+  \(n=64\) 新后端结果的相对差约 \(1.4\times10^{-13}\)。完整失败集留给批次断点续跑。
+- **2026-12-14 周期谱新旧后端对照批次**：新增独立全量复跑入口，固定
+  \(p=3,\ldots,7\)、\(n=4,8,\ldots,1024\) 和 `m|pm|pminv_m`，共登记 135 个
+  组合，其中 12 个 \(n\le p\) 组合仍记为 `unsupported`。新批次写入
+  `periodic_mass_condition_batch_2d_shift_invert`，启动时把旧 `summary.tsv` 快照为
+  `baseline_summary.tsv`，并拒绝把新输出指向旧结果或日志树；旧快照对应历史
+  `legacy_shift_smallest_real`，新 summary 则以 `eps_min_transform` 记录
+  `zero_shift_invert_exact_tensor`。全量复跑现已完成：123 个支持组合全部成功，
+  12 个 \(n\le p\) 组合按设计为 `unsupported`。
+- **2026-12-14 周期谱工作簿**：新增可复现的 Excel 生成入口，读取 shift-and-invert
+  批次 `summary.tsv` 和冻结的旧 `baseline_summary.tsv`，要求恰有 123 个成功与
+  12 个 `unsupported`。工作簿保留全部原始字段，并分别展示条件数、谱极值/误差、
+  EPS 时间、等价稀疏度、固定 \(p\) 的跨 \(n\) 相对跨度及114个新旧共同有效案例；
+  不把旧批9个失败案例伪装成可比较数值。

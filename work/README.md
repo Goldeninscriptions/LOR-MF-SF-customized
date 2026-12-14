@@ -11,7 +11,7 @@
 | 分类 | 当前解释 |
 |---|---|
 | 当前核心 | `run_eps_derivative_greville_condition_batch_2d.sh`、`run_derivative_mass_condition_batch_2d.sh`、`run_original_mass_condition_batch_2d.sh` 及其结果解析器；分别研究 \(P_K/K\)、混合导数质量近似、原始标量 \(P_M/M\) |
-| 当前周期谱支撑 | `run_periodic_mass_condition_2d.sh`、`run_periodic_mass_condition_batch_2d.sh` | 用完整二维 SLEPc EPS 研究周期 \(M,P_M,P_M^{-1}M\)；批次已准备但尚未正式运行 |
+| 当前周期谱支撑 | `run_periodic_mass_condition_2d.sh`、`run_periodic_mass_condition_batch_2d.sh` | 用完整二维 SLEPc EPS 研究周期 \(M,P_M,P_M^{-1}M\)；shift-and-invert 全量复跑已完成，123 个支持组合全部成功 |
 | 支撑/对照 | 求解器、AMG/Jacobi、FD、K-FD、强扩展和内存脚本；用于解释核心预条件器的实际成本 |
 | 基线 | `lor_q1`、Greville/Demko Q1 LOR、高阶 K-GAMG/Jacobi |
 | 待定历史分支 | 所有 `trunc_chol*` 脚本和结果；保留以便复核，但当前不优先推进 |
@@ -36,8 +36,10 @@
 | `run_greville_mass_condition_2d.sh` | 原 Greville 质量矩阵谱实验的单案例入口 | 仅保留质量矩阵 `T_p^T M_g T_p` 路线，不再包含旧刚度构造 |
 | `run_eps_greville_mass_on_mass_batch_2d.sh` | 变换低阶质量阵及其预条件高阶质量阵的顺序批次 | `p=3..7,n=4..1024`，每例依次计算 `cond(P_M)` 与 `cond(P_M^{-1}M_s)`；完整质量空间、断点续跑、共享互斥锁 |
 | `run_original_mass_condition_batch_2d.sh` | 原始 `(p,p)` 标量质量阵的新谱批次 | 与 `(M+K)u=b` 的 Dirichlet 自由度一致；完整二维 EPS 分别计算 `cond(M)`、`cond(P_m)` 与广义 `cond(P_m^{-1}M)`，默认只 dry-run |
-| `run_periodic_mass_condition_2d.sh` | 周期 `(p,p)` 标量质量谱单例 | 启动 MPI/SLEPc，接受 `m|pm|pminv_m`；默认物理域为 \((0,2)\times(0,1)\) |
-| `run_periodic_mass_condition_batch_2d.sh` | 周期标量质量二维大规模谱批次 | 默认沿用 `p=3..7,n=4..1024` 和三个 target，顺序执行、断点续跑、TSV 汇总；`n<=p` 记为 `unsupported`，默认只 dry-run |
+| `run_periodic_mass_condition_2d.sh` | 周期 `(p,p)` 标量质量谱单例 | 启动 MPI/SLEPc，接受 `m|pm|pminv_m`；标准最小值使用零位移 shift-and-invert，默认物理域为 \((0,2)\times(0,1)\) |
+| `run_periodic_mass_condition_batch_2d.sh` | 周期标量质量二维大规模谱批次 | 默认沿用 `p=3..7,n=4..1024` 和三个 target，顺序执行、断点续跑、TSV 汇总；`n<=p` 记为 `unsupported`，汇总同时记录最小/最大值谱变换，默认只 dry-run |
+| `run_periodic_mass_condition_shift_invert_batch_2d.sh` | 周期 shift-and-invert 新旧后端对照复跑 | 固定完整 135 组合和独立输出树；冻结旧 summary、拒绝覆盖旧结果，复用通用批次的顺序执行与断点续跑，默认只 dry-run |
+| `create_periodic_mass_condition_excel.py` | 周期谱格式化工作簿生成器 | 严格校验135行、123成功、12个不支持；输出条件数、谱精度、时间、稀疏度、宏观评价、新旧有效结果对比和原始数据 |
 | `run_derivative_greville_1d.sh` | 新 derivative-space Greville mass 一维单例 | 显式组装 `D,T,M_g,B,P,K_s`，可选 GHEP 与 CG 真残差，输出 CSV |
 | `run_derivative_greville_2d.sh` | 新 derivative-space Greville mass 二维单例 | 支持非正方形 `Ex,Ey` 与物理矩形 `Lx,Ly`；两套混合次数导数空间显式组装 |
 | `run_derivative_greville_1d_sweep.sh` | 新预条件器一维顺序扫描 | 默认 `p={2,3,4,6,8}`、`E={8,16,32,64,128}`，逐例释放后再运行下一例 |
@@ -104,8 +106,56 @@ P_LIST="3" N_LIST="8" BATCH_DRY_RUN=1 \
 
 确认后将 `BATCH_DRY_RUN=0`；完整默认批次去掉 `P_LIST/N_LIST` 覆盖。结果写入
 `work/results/periodic_mass_condition_batch_2d/summary.tsv`，保留 EPS 极值、迭代、
-误差、收敛原因、MPI ranks 和计时。`spectral_backend=slepc_eps_full_2d`，不以
-Fourier 公式或一维极值乘积替代二维 EPS。
+误差、收敛原因、谱变换、MPI ranks 和计时。标准 \(M/P_M\) 的最小值使用零位移
+shift-and-invert 和相应精确周期张量逆；最大值使用 shift，广义问题精确应用
+\(P_M^{-1}\)。`spectral_backend=slepc_eps_full_2d`，不以 Fourier 公式或一维极值
+乘积替代二维 EPS。断点续跑时，旧成功日志仍会复用，并在新 summary 中标为
+`legacy_shift_smallest_real`；旧失败案例会使用新方法重跑。
+
+要让新后端从空结果树完整复跑同一组 135 个组合，同时保留首批目录，运行：
+
+```bash
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_shift_invert_batch_2d.sh
+```
+
+该专用入口不接受 `P_LIST/N_LIST/TARGETS_LIST` 来改变实验网格，固定登记
+`5 x 9 x 3 = 135` 行，其中 123 行实际执行、12 行因 `n<=p` 为 `unsupported`。
+首批结果保持在：
+
+```text
+work/results/periodic_mass_condition_batch_2d/
+work/logs/periodic_mass_condition_batch_2d/
+```
+
+新批次写入：
+
+```text
+work/results/periodic_mass_condition_batch_2d_shift_invert/summary.tsv
+work/results/periodic_mass_condition_batch_2d_shift_invert/p<P>/n<N>x<N>/*.log
+work/logs/periodic_mass_condition_batch_2d_shift_invert/
+```
+
+首次启动会把旧 `summary.tsv` 冻结复制到新结果目录的 `baseline_summary.tsv`，并写出
+`comparison_manifest.tsv`。之后续跑不会覆盖已经冻结且与当前旧 summary 不同的基线
+快照。`RESUME=1` 只复用新结果树中的成功日志，因此不会把旧方法结果误当成新方法
+结果。若只想核对 135 个命令和 rank 规划，省略 `BATCH_DRY_RUN=0` 即可。
+
+全量结果完成后生成与此前条件数实验同风格的 Excel：
+
+```bash
+python3 work/create_periodic_mass_condition_excel.py
+```
+
+输出文件为：
+
+```text
+work/results/periodic_mass_condition_batch_2d_shift_invert/periodic_mass_condition_numbers_2d_shift_invert.xlsx
+```
+
+工作簿含8张表：`条件数总览`、`谱极值与精度`、`运行时间`、`等价稀疏度`、
+`宏观评价`、`新旧有效结果对比`、`原始数据` 和 `说明`。灰色单元格表示 `n<=p`
+的12个不支持组合；旧批失败而新批成功的9个案例只标记状态，不虚构旧数值。
 
 ### 数学口径和限制
 

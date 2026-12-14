@@ -239,17 +239,27 @@ PetscErrorCode solve_extreme(Mat A, Mat M, const Extreme extreme,
     PetscCall(EPSSetDimensions(eps, 1, ncv, PETSC_DEFAULT));
     PetscCall(EPSSetTolerances(eps, tolerance, max_iterations));
 
-    PetscCall(EPSSetWhichEigenpairs(eps,
-        extreme == Extreme::maximum ?
-            EPS_LARGEST_REAL : EPS_SMALLEST_REAL));
-    // Keep both extremes on the same generalized operator M^{-1}A. In this
-    // B-spline/LOR application M is the sparse low-order matrix, whereas A is
-    // much denser; zero-shift shift-and-invert would instead require repeated
-    // solves with A and is therefore intentionally not the default.
     ST st = nullptr;
     PetscCall(EPSGetST(eps, &st));
-    PetscCall(STSetType(st, STSHIFT));
     PetscCall(STSetShift(st, 0.0));
+    const bool standard_minimum_with_inverse =
+        M == nullptr && extreme == Extreme::minimum &&
+        configure_ksp != nullptr;
+    if (standard_minimum_with_inverse)
+    {
+        PetscCall(EPSSetTarget(eps, 0.0));
+        PetscCall(EPSSetWhichEigenpairs(eps, EPS_TARGET_MAGNITUDE));
+        PetscCall(STSetType(st, STSINVERT));
+    }
+    else
+    {
+        PetscCall(EPSSetWhichEigenpairs(eps,
+            extreme == Extreme::maximum ?
+                EPS_LARGEST_REAL : EPS_SMALLEST_REAL));
+        // Generalized problems remain on M^{-1}A; shifting them to zero would
+        // require solves with A rather than the supplied metric inverse.
+        PetscCall(STSetType(st, STSHIFT));
+    }
 
     // This call follows all programmatic defaults so every EPS/ST/KSP/PC
     // choice above can be independently overridden through the prefix.
@@ -431,11 +441,14 @@ PetscErrorCode compute_generalized_condition_number(Mat A, Mat M,
 
 PetscErrorCode compute_standard_condition_number(Mat A,
     const PetscReal eps_tolerance, const PetscInt max_iterations,
-    const PetscInt subspace_dimension, GeneralizedConditionResult *result)
+    const PetscInt subspace_dimension, GeneralizedConditionResult *result,
+    const GeneralizedConditionKSPConfigurator configure_ksp,
+    void *configure_ksp_context)
 {
     PetscFunctionBeginUser;
     PetscCall(compute_generalized_condition_number(A, nullptr,
-        eps_tolerance, max_iterations, subspace_dimension, result));
+        eps_tolerance, max_iterations, subspace_dimension, result,
+        configure_ksp, configure_ksp_context));
     PetscFunctionReturn(PETSC_SUCCESS);
 }
 

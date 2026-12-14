@@ -55,7 +55,7 @@ truncated-Cholesky 的源码、测试和历史脚本保留作为研究记录，�
 | `include/Element/PeriodicBSplineBasis1D.hpp`、`src/Element/PeriodicBSplineBasis1D.cpp` | 周期 knot 延拓、模 \(E\) 基函数折叠、周期值/导数和 Greville 点 |
 | `include/Assembly/PeriodicGrevilleMassPreconditioner.hpp`、`src/Assembly/PeriodicGrevilleMassPreconditioner.cpp` | 在物理 spans 上直接积分一维周期 \(M\)，并构造 \(T,M_g,T^TM_gT\) 因子 |
 | `src/Assembly/GlobalAssembly.cpp` | 高阶 \(K/M/F\)、Dirichlet 消元和 PETSc 稀疏组装 |
-| `src/Solver/GeneralizedConditionNumber.cpp` | SPD 广义特征值条件数，不显式构造逆 |
+| `src/Solver/GeneralizedConditionNumber.cpp` | SPD 标准/广义特征值条件数；周期标准最小值支持零位移 shift-and-invert，不显式构造逆 |
 | `src/Solver/AssembledLaplaceExperiment.cpp` | 新刚度预条件器与现有 benchmark 的集成 |
 | `src/Solver/LinearSolver.cpp` | 左/右 Krylov 和各种 PC 应用方式 |
 | `examples/derivative_greville_validation.cpp` | 导数、尺寸、索引、能量、边界和 SPD 回归 |
@@ -267,11 +267,32 @@ BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
 ./work/run_periodic_mass_condition_batch_2d.sh
 ```
 
+若要保留首批结果并用新 shift-and-invert 后端完整复跑全部 135 个组合，使用独立入口：
+
+```bash
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_shift_invert_batch_2d.sh
+```
+
+该入口固定同一组 `p/n/target`，不会写入旧结果树；它把旧 summary 冻结为新目录中的
+`baseline_summary.tsv`，新结果写到
+`work/results/periodic_mass_condition_batch_2d_shift_invert/`。135 个组合中有 123 个
+实际 EPS 任务且现已全部成功，另外 12 个 `n<=p` 组合明确记录为 `unsupported`。
+格式化工作簿可复现生成：
+
+```bash
+python3 work/create_periodic_mass_condition_excel.py
+```
+
+输出为
+`work/results/periodic_mass_condition_batch_2d_shift_invert/periodic_mass_condition_numbers_2d_shift_invert.xlsx`。
+
 默认沿用上一标量质量实验的 `p=3..7`、`n=4,8,...,1024` 和
 `m|pm|pminv_m` 三个 target。当前周期基础要求 `n>p`，不满足的组合在 summary
 中记为 `unsupported`。三个条件数均由完整二维 SLEPc EPS 计算；广义问题只在
-shift/invert 内部以循环带状 Woodbury 精确应用 \(P_M^{-1}\)，不以 Fourier 公式或
-一维极值乘积替代 EPS。输出位于：
+ST 内部以循环带状 Woodbury 精确应用 \(P_M^{-1}\)；两个标准问题的最小值使用
+零位移 shift-and-invert，分别精确应用周期张量 \(M^{-1}\) 或 \(P_M^{-1}\)。最大值
+仍使用普通 shift，且不以 Fourier 公式或一维极值乘积替代完整二维 EPS。输出位于：
 
 ```text
 work/results/periodic_mass_condition_batch_2d/summary.tsv
@@ -279,11 +300,11 @@ work/results/periodic_mass_condition_batch_2d/p<P>/n<N>x<N>/*.log
 work/logs/periodic_mass_condition_batch_2d/
 ```
 
-这些完整批次都很昂贵，尤其是大 \(p,n\) 下的最小特征值。不要并发启动多组实验。
+这些完整批次在大 \(p,n\) 下仍然昂贵，不要并发启动多组实验。
 中断后使用完全相同的命令即可断点续跑；只有日志存在、目标匹配且
 `eigensolver_status = converged` 的案例才会复用。`MAX_MPI_RANKS` 约束刚度批次的
 自动 rank 规划；两个质量批次使用脚本内固定的相同 \(n\) rank 映射。各 summary 都
-保存实际 `mpi_ranks`、极端特征值、条件数、EPS 迭代/误差和时间。
+保存实际 `mpi_ranks`、所用谱变换、极端特征值、条件数、EPS 迭代/误差和时间。
 
 这里写作 \(P^{-1}K\) 或 \(P^{-1}M\) 只是广义谱的简称。代码求解
 \(Kv=\lambda P_Kv\) 与 \(Mv=\lambda P_Mv\)，不会显式构造逆矩阵或普通

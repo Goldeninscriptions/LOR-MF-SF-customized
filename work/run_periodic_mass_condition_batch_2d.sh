@@ -49,7 +49,7 @@ exec 9>"$lock_file"
 flock -n 9 || { echo "Another periodic-mass batch is running" >&2; exit 4; }
 
 mkdir -p "$result_root" "$console_root"
-printf 'p\tn\th_parametric\th_x\th_y\ttarget\tspectral_problem\tspectral_backend\tmpi_ranks\tdofs_x\tdofs_y\ttotal_dofs\tstatus\texit_code\tnnz_M\tnnz_Mg\tnnz_T\tnnz_Pm\tlambda_min\tlambda_max\tcondition_number\teps_iterations_min\teps_iterations_max\teps_reason_min\teps_reason_max\teps_relative_error_min\teps_relative_error_max\teps_min_criterion\ttime_construction_s\ttime_eps_min_s\ttime_eps_max_s\ttime_eps_total_s\treason\tresult_file\tconsole_file\n' > "$summary_file"
+printf 'p\tn\th_parametric\th_x\th_y\ttarget\tspectral_problem\tspectral_backend\teps_min_transform\teps_max_transform\tmpi_ranks\tdofs_x\tdofs_y\ttotal_dofs\tstatus\texit_code\tnnz_M\tnnz_Mg\tnnz_T\tnnz_Pm\tlambda_min\tlambda_max\tcondition_number\teps_iterations_min\teps_iterations_max\teps_reason_min\teps_reason_max\teps_relative_error_min\teps_relative_error_max\teps_min_criterion\ttime_construction_s\ttime_eps_min_s\ttime_eps_max_s\ttime_eps_total_s\treason\tresult_file\tconsole_file\n' > "$summary_file"
 
 driver_target() {
   case "$1" in m) echo mass;; pm) echo preconditioner;; pminv_m) echo preconditioned;; esac
@@ -71,34 +71,44 @@ is_complete() {
 }
 append_success() {
   local p=$1 n=$2 target=$3 file=$4 console=$5
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\tsuccess\t0\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\t%s\t%s\n' \
-    "$p" "$n" "$(value_of h_parametric "$file")" \
-    "$(value_of h_x "$file")" "$(value_of h_y "$file")" "$target" \
-    "$(value_of spectral_problem "$file")" \
-    "$(value_of spectral_backend "$file")" \
-    "$(value_of mpi_ranks "$file")" "$(value_of dofs_x "$file")" \
-    "$(value_of dofs_y "$file")" \
-    "$(value_of total_dofs "$file")" "$(value_of nnz_M "$file")" \
-    "$(value_of nnz_Mg "$file")" "$(value_of nnz_T "$file")" \
-    "$(value_of nnz_Pm "$file")" "$(value_of lambda_min "$file")" \
-    "$(value_of lambda_max "$file")" "$(value_of condition_number "$file")" \
-    "$(value_of eps_iterations_min "$file")" \
-    "$(value_of eps_iterations_max "$file")" \
-    "$(value_of eps_reason_min "$file")" "$(value_of eps_reason_max "$file")" \
-    "$(value_of eps_relative_error_min "$file")" \
-    "$(value_of eps_relative_error_max "$file")" \
-    "$(value_of eps_min_convergence_criterion "$file")" \
-    "$(value_of time_construction_s "$file")" \
-    "$(value_of time_eps_lambda_min_s "$file")" \
-    "$(value_of time_eps_lambda_max_s "$file")" \
-    "$(value_of time_eps_s "$file")" \
-    "$file" "$console" >> "$summary_file"
+  local min_transform max_transform
+  min_transform=$(value_of eps_min_spectral_transform "$file")
+  max_transform=$(value_of eps_max_spectral_transform "$file")
+  [[ -n "$min_transform" ]] || min_transform=legacy_shift_smallest_real
+  [[ -n "$max_transform" ]] || max_transform=shift
+  local fields=(
+    "$p" "$n" "$(value_of h_parametric "$file")"
+    "$(value_of h_x "$file")" "$(value_of h_y "$file")" "$target"
+    "$(value_of spectral_problem "$file")"
+    "$(value_of spectral_backend "$file")"
+    "$min_transform" "$max_transform"
+    "$(value_of mpi_ranks "$file")" "$(value_of dofs_x "$file")"
+    "$(value_of dofs_y "$file")" "$(value_of total_dofs "$file")"
+    success 0 "$(value_of nnz_M "$file")" "$(value_of nnz_Mg "$file")"
+    "$(value_of nnz_T "$file")" "$(value_of nnz_Pm "$file")"
+    "$(value_of lambda_min "$file")" "$(value_of lambda_max "$file")"
+    "$(value_of condition_number "$file")"
+    "$(value_of eps_iterations_min "$file")"
+    "$(value_of eps_iterations_max "$file")"
+    "$(value_of eps_reason_min "$file")" "$(value_of eps_reason_max "$file")"
+    "$(value_of eps_relative_error_min "$file")"
+    "$(value_of eps_relative_error_max "$file")"
+    "$(value_of eps_min_convergence_criterion "$file")"
+    "$(value_of time_construction_s "$file")"
+    "$(value_of time_eps_lambda_min_s "$file")"
+    "$(value_of time_eps_lambda_max_s "$file")"
+    "$(value_of time_eps_s "$file")" "" "$file" "$console"
+  )
+  (IFS=$'\t'; printf '%s\n' "${fields[*]}") >> "$summary_file"
 }
 append_status() {
   local p=$1 n=$2 target=$3 status=$4 code=$5 reason=$6 file=$7 console=$8
-  printf '%s\t%s\t\t\t\t%s\t\t\t\t\t\t\t%s\t%s\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t%s\t%s\t%s\n' \
-    "$p" "$n" "$target" "$status" "$code" "$reason" "$file" "$console" \
-    >> "$summary_file"
+  local fields=(
+    "$p" "$n" "" "" "" "$target" "" "" "" "" "" "" "" ""
+    "$status" "$code" "" "" "" "" "" "" "" "" "" "" "" ""
+    "" "" "" "" "" "" "$reason" "$file" "$console"
+  )
+  (IFS=$'\t'; printf '%s\n' "${fields[*]}") >> "$summary_file"
 }
 
 completed=0
