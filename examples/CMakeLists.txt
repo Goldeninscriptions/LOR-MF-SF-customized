@@ -21,6 +21,13 @@ target_link_libraries(case_planner PRIVATE lor_core)
 add_executable(truncated_cholesky_1d_test truncated_cholesky_1d_test.cpp)
 target_link_libraries(truncated_cholesky_1d_test PRIVATE lor_core)
 
+add_executable(periodic_bspline_1d_test periodic_bspline_1d_test.cpp)
+target_link_libraries(periodic_bspline_1d_test PRIVATE lor_core)
+
+add_executable(periodic_mass_assembly_benchmark
+  periodic_mass_assembly_benchmark.cpp)
+target_link_libraries(periodic_mass_assembly_benchmark PRIVATE lor_core)
+
 add_executable(greville_mass_preconditioner_test
   greville_mass_preconditioner_test.cpp)
 target_link_libraries(greville_mass_preconditioner_test PRIVATE lor_petsc)
@@ -62,6 +69,7 @@ target_link_libraries(fast_diagonalization_mpi_validation PRIVATE lor_petsc)
 
 enable_testing()
 add_test(NAME truncated_cholesky_1d COMMAND truncated_cholesky_1d_test)
+add_test(NAME periodic_bspline_1d COMMAND periodic_bspline_1d_test)
 add_test(NAME greville_mass_preconditioner
   COMMAND greville_mass_preconditioner_test)
 add_test(NAME greville_mass_pc_application

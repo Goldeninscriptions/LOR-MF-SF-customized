@@ -15,6 +15,8 @@ driver，以及支撑性求解后端验证。当前研究重点是 derivative-Gr
 | `derivative_greville_validation.cpp` | `p=2` 一维精确性、导数表达、二维 stride/能量/几何权重/SPD 校验 |
 | `fast_diagonalization_validation.cpp`、`fast_diagonalization_mpi_validation.cpp` | 支撑性 FD 后端的串行/多 rank 正确性验证，不定义当前核心预条件器 |
 | `truncated_cholesky_1d_test.cpp` | 待定 truncated-Cholesky 历史分支的回归测试 |
+| `periodic_bspline_1d_test.cpp` | 一维周期 knot/基函数/质量因子回归：覆盖均匀 \(p=1,\ldots,5\) 及非均匀 knot，验证周期平移、单位分解、导数和、直接质量阵的循环性、SPD、\(p=1\) 精确性及 Kronecker 可组合性 |
+| `periodic_mass_assembly_benchmark.cpp` | 直接周期质量组装微基准：分别形成 1D、2D、3D 显式质量矩阵，只测组装而不测求解或应用 |
 
 ## Driver 对象关系
 
@@ -60,6 +62,30 @@ make -j
 ```
 
 ## 直接运行
+
+一维周期基础不依赖 MPI，可直接运行：
+
+```bash
+./build/periodic_bspline_1d_test
+ctest --test-dir build -R periodic_bspline_1d --output-on-failure
+```
+
+该测试验证直接周期组装的构造恒等式和张量积兼容性，不等同于已经完成 \(h/p\)
+谱上界扫描或高维周期 PDE 集成。
+
+周期质量组装计时入口接受可选的 `degree elements`：
+
+```bash
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  ./build/periodic_mass_assembly_benchmark 3 8
+```
+
+程序预热三次，1D/2D/3D 分别重复 200/50/20 次并报告中位数。knot vector 在计时前
+生成；计时包含各方向一维因子构造和 2D/3D 显式稀疏 Kronecker 展开，不包含求解、
+矩阵应用和结果对象析构。输出字段 `assembly_ms` 为中位组装时间。高维结果是从一维
+因子形成显式张量矩阵的小规模串行组装，不代表已经实现一般高维周期单元/Patch 装配。
+
+端到端 assembled driver 示例：
 
 ```bash
 mpirun -n 4 ./build/assembled_driver \

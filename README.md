@@ -37,7 +37,7 @@ P_M=T_{(p,p)}^TM_g^{(p,p)}T_{(p,p)},
 | 分类 | 内容 |
 |---|---|
 | 当前核心 | derivative-Greville 刚度近似 \(P_K\)；原始标量质量近似 \(P_M\)；二者的谱性质与实际求解成本 |
-| 支撑能力 | PETSc/SLEPc、显式稀疏组装、AMG/Jacobi/CG、FD、性能和内存统计 |
+| 支撑能力 | 一维最大连续周期 B-spline 及周期 \(M,T,M_g,T^TM_gT\)；PETSc/SLEPc、显式稀疏组装、AMG/Jacobi/CG、FD、性能和内存统计 |
 | 基线对照 | Greville/Demko Q1 LOR、高阶 \(K\)-GAMG/Jacobi、高阶 \(K\)-FD |
 | 待定 | truncated-Cholesky tensor、matrix-free、sum factorization、一般几何、可扩展 3D FD |
 | 废案 | 以原始空间 \(T_p^TK_gT_p\) 代替当前刚度构造；row-sum lumping |
@@ -52,6 +52,8 @@ truncated-Cholesky 的源码、测试和历史脚本保留作为研究记录，�
 |---|---|
 | `include/Assembly/DerivativeGrevilleStiffness.hpp`、`src/Assembly/DerivativeGrevilleStiffness.cpp` | \(D,R,T,M_g,P_K,K\) 的 1D/2D 构造 |
 | `include/Assembly/GrevilleMassPreconditioner.hpp`、`src/Assembly/GrevilleMassPreconditioner.cpp` | 原始标量 \(M,T,M_g,P_M\) 的一维因子与张量组合 |
+| `include/Element/PeriodicBSplineBasis1D.hpp`、`src/Element/PeriodicBSplineBasis1D.cpp` | 周期 knot 延拓、模 \(E\) 基函数折叠、周期值/导数和 Greville 点 |
+| `include/Assembly/PeriodicGrevilleMassPreconditioner.hpp`、`src/Assembly/PeriodicGrevilleMassPreconditioner.cpp` | 在物理 spans 上直接积分一维周期 \(M\)，并构造 \(T,M_g,T^TM_gT\) 因子 |
 | `src/Assembly/GlobalAssembly.cpp` | 高阶 \(K/M/F\)、Dirichlet 消元和 PETSc 稀疏组装 |
 | `src/Solver/GeneralizedConditionNumber.cpp` | SPD 广义特征值条件数，不显式构造逆 |
 | `src/Solver/AssembledLaplaceExperiment.cpp` | 新刚度预条件器与现有 benchmark 的集成 |
@@ -59,6 +61,7 @@ truncated-Cholesky 的源码、测试和历史脚本保留作为研究记录，�
 | `examples/derivative_greville_validation.cpp` | 导数、尺寸、索引、能量、边界和 SPD 回归 |
 | `examples/derivative_mass_condition_2d.cpp` | 混合导数质量阵与 \(T^TM_gT\) 的二维谱实验 |
 | `examples/greville_mass_condition_driver.cpp` | 标量 \(M,P_M,M/P_M\) 的二维谱实验 |
+| `examples/periodic_mass_assembly_benchmark.cpp` | 直接周期质量在 1D/2D/3D 显式张量矩阵上的串行组装计时 |
 
 更完整的逐文件映射见各目录 README 和
 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md#3-核心源码映射)。
@@ -66,14 +69,17 @@ truncated-Cholesky 的源码、测试和历史脚本保留作为研究记录，�
 ## 工程能力与边界
 
 - 2D/3D 单 patch、普通非有理 open-knot B-spline；
+- 一维最大连续周期 B-spline（简单 knot、\(E>p\)）及可供后续张量积使用的稀疏
+  周期质量因子；
 - 各方向独立 knot vector 和单元数，direction 0/x-fast 编号；
 - p/h/k refinement、全边界 Dirichlet、非零仿射 lift；
 - MPI slab 高阶/LOR 组装、PETSc KSP、SLEPc EPS/SVD 和 L2 误差；
 - 谱、求解、误差、内存和阶段时间可独立记录；
 - 大规模脚本默认顺序执行并支持断点续跑。
 
-当前不支持 NURBS、周期边界、多 patch、一般曲边度量下的新 \(T\) 构造，或完整的
-matrix-free/sum-factorization 实现。
+当前不支持 NURBS、高维周期 PDE/边界拓扑、多 patch、一般曲边度量下的新 \(T\)
+构造，或完整的 matrix-free/sum-factorization 实现。一维周期基础尚未接入现有
+2D/3D Patch、Dirichlet、PETSc 求解或谱批处理路径。
 
 ## 从全新 clone 构建
 

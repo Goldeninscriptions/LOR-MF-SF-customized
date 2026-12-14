@@ -1,6 +1,6 @@
 # LOR-MF-SF 当前开发指南
 
-> 文档基线：2026-12-09。本文是当前研究优先级、数学定义和源码职责的总入口。
+> 文档基线：2026-12-14。本文是当前研究优先级、数学定义和源码职责的总入口。
 > 修改算法、命令行接口、实验口径或文件职责时，必须同步更新本文及受影响目录的
 > `README.md`。历史脚本仍可保留，但不能据此推断当前研究优先级。
 
@@ -25,6 +25,7 @@ Greville 点上的低阶一致质量阵和配置矩阵 \(T\)，近似高阶 B-sp
 |---|---|---|
 | 当前核心 | derivative-Greville 刚度近似 \(P_K\) | 显式 1D/2D 组装、谱分析和求解集成是主要代码路径 |
 | 当前核心 | Greville 标量质量近似 \(P_M\) | 研究 \(M\)、\(P_M\) 及广义问题 \(Mv=\lambda P_Mv\) |
+| 支撑能力 | 一维最大连续周期 B-spline 与周期标量质量因子 | 已有周期基函数、\(M,T,M_g,T^TM_gT\) 和张量积兼容稀疏表示；尚未接入高维周期 PDE |
 | 支撑能力 | EPS/SLEPc、PETSc KSP、AMG/Jacobi/CG | 用于测量和应用核心预条件器，不是新的数学构造 |
 | 支撑能力 | FD 与高阶 \(K\)-FD | 性能与内存对照；二维为分布式实现，三维为中等规模诊断后端 |
 | 基线对照 | Greville/Demko Q1 LOR、高阶 \(K\)-GAMG/Jacobi | 保留用于公平比较，不作为当前新算法 |
@@ -146,6 +147,42 @@ P_M=T_{(p,p)}^TM_g^{(p,p)}T_{(p,p)}.
 - EPS 极值、残差、收敛原因和采用的 Ritz 稳定性判据都必须保留，不能只保存条件数；
 - “条件数较小”不等价于“求解时间较短”，PC setup/apply、通信和内层迭代必须单列。
 
+### 2.5 一维周期标量质量基础
+
+在物理区间 \([a,b]\) 上取 \(E\) 个简单 knot spans、次数 \(p\)，当前周期实现要求
+最大连续性且 \(E>p\)。均匀情形令 \(h=(b-a)/E\)，扩展 knot vector 为
+
+\[
+U_r=a+(r-p)h,\qquad r=0,\ldots,E+2p.
+\]
+
+因此三次情形在 \([0,1]\) 两侧各延拓三个网格步长，而不是重复端点；非均匀情形则
+把末尾 \(p\) 个 knot 间距复制到左侧、开头 \(p\) 个间距复制到右侧。扩展向量上有
+\(E+p\) 个普通 B-spline；通过 \(i\mapsto i\bmod E\) 折叠为 \(E\) 个周期自由度，
+
+\[
+\Phi_j(x)=\sum_{i\bmod E=j}\widetilde N_i^p(x).
+\]
+
+精确周期质量阵的生产路径在每个物理 knot span 上直接积分周期基函数，
+
+\[
+M_{jk}=\int_a^b\Phi_j(x)\Phi_k(x)\,dx.
+\]
+
+数学上也可先组装扩展空间质量阵再按周期自由度合并；项目不实现或公开该路径。
+每个周期系数选取一个 lifted Greville 点
+\(g_i=p^{-1}\sum_{r=1}^pU_{i+r}\)，评价时再映射到 \([a,b)\)。配置矩阵为
+\(T_{ji}=\Phi_i(g_j)\)；\(M_g\) 是连接最后一个与第一个 Greville 顶点的周期 P1
+consistent mass，当前周期标量近似仍为
+
+\[
+P_M^{\mathrm{per}}=T^TM_gT.
+\]
+
+均匀网格上的 \(M,M_g,P_M^{\mathrm{per}}\) 应为循环矩阵。此节只定义一维标量质量
+基础；高维周期刚度、边界拓扑、PETSc 求解和谱上界实验仍属待实现，不能写成现有能力。
+
 ## 3. 核心源码映射
 
 ### 3.1 数学构造
@@ -156,6 +193,8 @@ P_M=T_{(p,p)}^TM_g^{(p,p)}T_{(p,p)}.
 | `src/Assembly/DerivativeGrevilleStiffness.cpp` | 实现导数 knot、严格 Greville 点、x-fast 导数映射、P1/Q1 一致质量和显式稀疏乘积 |
 | `include/Assembly/GrevilleMassPreconditioner.hpp` | 公开原始次数标量质量的 \(M,T,M_g,T^TM_gT\) 一维因子及张量组合 |
 | `src/Assembly/GrevilleMassPreconditioner.cpp` | 实现原始空间 Greville 标量质量近似；不含 row-sum lumping |
+| `include/Element/PeriodicBSplineBasis1D.hpp`、`src/Element/PeriodicBSplineBasis1D.cpp` | 生成/验证周期延拓 knot，复用普通 Cox--de Boor 评价并按模 \(E\) 折叠，提供周期值、导数和 Greville 点 |
+| `include/Assembly/PeriodicGrevilleMassPreconditioner.hpp`、`src/Assembly/PeriodicGrevilleMassPreconditioner.cpp` | 在物理 spans 上直接积分一维周期精确 \(M\)，并组装循环 \(M_g\)、\(T\) 和 \(T^TM_gT\)；作为高维张量积的支撑因子 |
 | `src/Assembly/GlobalAssembly.cpp` | 独立装配高阶 \(K/M/F\)，处理自由度、非齐次 Dirichlet 右端和 PETSc 稀疏存储 |
 | `src/Element/BSplineBasis1D.cpp` | B-spline 值与导数，是 \(T\)、高阶积分和导数验证的共同基础 |
 
@@ -179,6 +218,8 @@ P_M=T_{(p,p)}^TM_g^{(p,p)}T_{(p,p)}.
 | `examples/derivative_greville_validation.cpp` | 导数表达、尺寸、stride、能量、边界、SPD 与 \(p=2\) 一维回归 |
 | `examples/derivative_mass_condition_2d.cpp` | 比较二维精确混合导数质量与 Greville 近似质量的标准条件数 |
 | `examples/greville_mass_condition_driver.cpp` | 比较原始二维标量 \(M\)、\(P_M\) 和 \(Mv=\lambda P_Mv\) |
+| `examples/periodic_bspline_1d_test.cpp` | 验证周期 knot、跨周期值/导数、单位分解、直接组装质量阵的循环/SPD 性及二维 Kronecker 可组合性 |
+| `examples/periodic_mass_assembly_benchmark.cpp` | 串行 Release 计时直接周期积分的 1D 因子组装，以及由这些因子显式 Kronecker 展开的 2D/3D 周期质量阵组装 |
 | `examples/assembled_driver.cpp` | 端到端 Laplace 求解、误差和性能入口 |
 | `work/run_eps_derivative_greville_condition_batch_2d.sh` | \(P_K\) 与 \(K/P_K\) 的二维谱批次；显式选择 `TARGETS_LIST="k p pinv_k"` 时同时计算 \(K\) |
 | `work/run_derivative_mass_condition_batch_2d.sh` | 精确混合导数质量与其 \(T^TM_gT\) 近似的二维谱批次 |
@@ -200,13 +241,17 @@ P_M=T_{(p,p)}^TM_g^{(p,p)}T_{(p,p)}.
 9. 每个子目录只以自己的 `README.md` 作为目录级说明入口，不再新增平行的
    `*GUIDE.md`、`*_DESIGN.md` 或 `*_BATCH*.md`；功能源码旁的 README 必须明确写出
    核心算法、相关源文件和数学原理/适用边界。
+10. 周期方向不重复端点自由度：在扩展 knot 上评价后必须按模 \(E\) 折叠；周期
+    精确 \(M\) 直接积分折叠后的周期基函数，\(M_g\) 必须包含末 Greville 点到首点
+    加一个周期后的闭合单元。
 
 ## 5. 现有工程基线
 
 仓库仍提供二维/三维单 patch、普通非有理 open-knot B-spline、p/h/k refinement、
-全 Dirichlet 消元、MPI slab 组装、PETSc/SLEPc 和制造解误差分析。当前不支持 NURBS、
-周期边界、多 patch、一般曲边度量下的新 \(T\) 预条件器、完整 matrix-free/SF，或
-可扩展分布式 3D FD。
+全 Dirichlet 消元、MPI slab 组装、PETSc/SLEPc 和制造解误差分析；此外已有一维
+最大连续周期 B-spline 及其标量质量因子。当前不支持 NURBS、高维周期 PDE/边界拓扑、
+多 patch、一般曲边度量下的新 \(T\) 预条件器、完整 matrix-free/SF，或可扩展分布式
+3D FD。
 
 构建入口：
 
@@ -224,9 +269,25 @@ ctest --test-dir build --output-on-failure
 
 1. 继续验证 \(M_{\partial}\) 与 \(T^TM_gT\)、\(K\) 与 \(P_K\) 的谱关系；
 2. 继续验证原始标量 \(M\) 与 \(P_M\) 的谱关系，并严格与导数质量结构分开；
-3. 为 \((\alpha M+\beta K)u=b\) 研究组合预条件器
+3. 对一维周期 \(M\) 与 \(P_M^{\mathrm{per}}\) 做 \(h/p\) 谱扫描，再决定高维周期
+   张量、周期刚度和求解器的集成顺序；
+4. 为 \((\alpha M+\beta K)u=b\) 研究组合预条件器
    \(\alpha P_M+\beta P_K\)，但在完成集成和验证前只标记为“待实现”；
-4. 比较显式稀疏应用的组装、内存、PCApply 和端到端时间；
-5. FD、AMG/Jacobi 调参和 truncated-Cholesky 仅在服务上述问题或作为公平对照时推进。
+5. 比较显式稀疏应用的组装、内存、PCApply 和端到端时间；
+6. FD、AMG/Jacobi 调参和 truncated-Cholesky 仅在服务上述问题或作为公平对照时推进。
 
 若优先级改变，应先更新第 1 节状态表，再更新源码映射、模块 README 和实验说明。
+
+## 7. 近期开发日志
+
+- **2026-12-14**：加入一维最大连续周期 B-spline 基础。实现均匀及简单非均匀周期 knot 延拓、
+  扩展基函数按模 \(E\) 折叠、周期值/一阶导数/Greville 点，以及一维周期
+  \(M,T,M_g,T^TM_gT\)。精确 \(M\) 在物理 spans 上直接积分。新增
+  \(p=1,\ldots,5\) 回归，验证周期平移、单位分解、导数和、循环性、正定性、
+  \(p=1\) 精确退化和 Kronecker 张量兼容性。高维周期 PDE 与谱上界实验尚未实现。
+- **2026-12-14 性能补充**：新增 `periodic_mass_assembly_benchmark`，只计矩阵组装：
+  knot 预先生成，计时内构造每个方向的一维因子并显式形成 2D/3D Kronecker 矩阵，
+  不含求解、矩阵应用和对象析构。该入口只保留直接周期质量组装，不保留其他质量
+  组装实现。Xeon Platinum 8180、Release、单进程、单线程的 \((p,E)=(3,8)\)
+  代表性结果约为 1D `0.04 ms`、2D `0.10 ms`、3D `2.5 ms`；结果只说明当前
+  串行小规模实现，不能外推为并行或大规模性能结论。

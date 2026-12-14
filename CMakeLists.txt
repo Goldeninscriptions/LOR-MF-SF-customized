@@ -34,6 +34,7 @@ add_library(lor_core
   src/IO/DistributedGeometryInput.cpp
   src/IO/PatchInput.cpp
   src/Element/BSplineBasis1D.cpp
+  src/Element/PeriodicBSplineBasis1D.cpp
   src/Element/FEMHex8.cpp
   src/Element/FEMQ1Basis.cpp
   src/Element/FEMQuad4.cpp
@@ -44,6 +45,7 @@ add_library(lor_core
   src/Assembly/LocalAssembly.cpp
   src/Assembly/BandedMassCholesky1D.cpp
   src/Assembly/GrevilleMassPreconditioner.cpp
+  src/Assembly/PeriodicGrevilleMassPreconditioner.cpp
 )
 
 target_include_directories(lor_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
