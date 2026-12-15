@@ -287,6 +287,60 @@ python3 work/create_periodic_mass_condition_excel.py
 输出为
 `work/results/periodic_mass_condition_batch_2d_shift_invert/periodic_mass_condition_numbers_2d_shift_invert.xlsx`。
 
+固定均匀周期网格 `128x128`、次数 `p=8..20` 且只计算
+\(\kappa(P_M^{-1}M)\) 的独立批次为：
+
+```bash
+# 预览13个任务
+./work/run_periodic_mass_condition_uniform_high_p_n128_batch_2d.sh
+
+# 正式运行并允许断点续跑
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_uniform_high_p_n128_batch_2d.sh
+```
+
+结果写入
+`work/results/periodic_mass_condition_uniform_high_p_n128_batch_2d/`，不会覆盖此前批次。
+该批次13个案例现已全部成功。生成汇总工作簿：
+
+```bash
+python3 work/create_periodic_mass_condition_uniform_high_p_n128_excel.py
+```
+
+输出为
+`work/results/periodic_mass_condition_uniform_high_p_n128_batch_2d/periodic_mass_condition_uniform_high_p_n128.xlsx`。
+
+将早期批次的 `p=3..7`、该批次的 `p=8..20` 和延伸批次的 `p=21..24` 合并为同一
+工作簿：
+
+```bash
+python3 work/create_periodic_mass_condition_uniform_p3_p24_n128_excel.py
+```
+
+输出为
+`work/results/periodic_mass_condition_uniform_p3_p24_n128_combined/periodic_mass_condition_uniform_p3_p24_n128.xlsx`。
+工作簿含 `p=3..24` 的谱极值、条件数、误差、迭代、时间、稀疏度和来源，并在
+`条件数总览` 中绘制条件数随 `p` 变化的折线图；说明页记录当前高次数浮点正定性
+瓶颈以及未纳入 `p>=25` 的原因，不覆盖原工作簿。
+
+在同一均匀周期 `128x128` 网格上继续运行 `p=20,...,40`、只计算
+\(\kappa(P_M^{-1}M)\) 的批次：
+
+```bash
+# 预览21个任务；p=20是与上一批的重叠校验点
+./work/run_periodic_mass_condition_uniform_p20_p40_n128_batch_2d.sh
+
+# 正式运行并允许断点续跑
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_uniform_p20_p40_n128_batch_2d.sh
+```
+
+结果写入
+`work/results/periodic_mass_condition_uniform_p20_p40_n128_batch_2d/`，不会覆盖前一批。
+本批21例已全部尝试：`p=20..26` 成功，`p=27..40` 因高次数下双精度数值正定性
+丢失而失败；失败点没有有效的 \(\kappa(P_M^{-1}M)\) 结果。`p=25,26` 虽返回
+`success`，独立循环符号核对已显示明显数值偏差，也不应直接作为可靠谱结果使用。
+
 额外的确定性非均匀周期对照使用两方向不同的解析 knot pattern，但沿用完全相同的
 `p=3..7`、`n=4..1024` 和三个谱 target。默认只预览：
 

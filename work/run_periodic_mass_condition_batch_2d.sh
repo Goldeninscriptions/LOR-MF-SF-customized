@@ -47,6 +47,11 @@ case "$knot_profile" in
   uniform|nonuniform_xy_sine) ;;
   *) echo "KNOT_PROFILE must be uniform or nonuniform_xy_sine" >&2; exit 2 ;;
 esac
+if [[ -n ${MPI_RANKS:-} ]]; then
+  [[ "$MPI_RANKS" =~ ^[1-9][0-9]*$ ]] || {
+    echo "MPI_RANKS must be a positive integer" >&2; exit 2;
+  }
+fi
 [[ -x "$single_case" ]] || { echo "Missing runner: $single_case" >&2; exit 3; }
 command -v flock >/dev/null || { echo "flock is required" >&2; exit 3; }
 lock_file=${BATCH_LOCK_FILE:-$script_dir/.periodic_mass_condition_batch.lock}
@@ -158,10 +163,18 @@ for p in "${degrees[@]}"; do
       fi
       echo "[$index/$total run] p=$p n=${n}x${n} target=$target"
       if [[ "$dry_run" == 1 ]]; then
-        case "$n" in
-          4|8|16|32|64) ranks=1;; 128) ranks=2;; 256) ranks=7;;
-          512) ranks=27;; 1024) ranks=56;; *) ranks=1;;
-        esac
+        if [[ -n ${MPI_RANKS:-} ]]; then
+          ranks=$MPI_RANKS
+          (( ranks <= n )) || {
+            echo "MPI_RANKS must be no larger than N=$n" >&2
+            exit 2
+          }
+        else
+          case "$n" in
+            4|8|16|32|64) ranks=1;; 128) ranks=2;; 256) ranks=7;;
+            512) ranks=27;; 1024) ranks=56;; *) ranks=1;;
+          esac
+        fi
         echo "KNOT_PROFILE=$knot_profile MPI_RANKS=$ranks $single_case $p $n $target $result_file"
         append_status "$p" "$n" "$target" not_run "" dry_run \
           "$result_file" "$console_file"

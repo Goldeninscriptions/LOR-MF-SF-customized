@@ -40,8 +40,12 @@
 | `run_periodic_mass_condition_batch_2d.sh` | 周期标量质量二维大规模谱批次 | 默认沿用 `p=3..7,n=4..1024` 和三个 target，顺序执行、断点续跑、TSV 汇总；`n<=p` 记为 `unsupported`，汇总同时记录最小/最大值谱变换，默认只 dry-run |
 | `run_periodic_mass_condition_shift_invert_batch_2d.sh` | 周期 shift-and-invert 新旧后端对照复跑 | 固定完整 135 组合和独立输出树；冻结旧 summary、拒绝覆盖旧结果，复用通用批次的顺序执行与断点续跑，默认只 dry-run |
 | `run_periodic_mass_condition_nonuniform_batch_2d.sh` | 确定性非均匀周期二维批次 | 固定同一 135 组合；x/y 使用不同且与 `p` 无关的单调正弦 knot 映射，结果写入独立目录，默认只 dry-run |
+| `run_periodic_mass_condition_uniform_high_p_n128_batch_2d.sh` | 均匀周期高次数二维批次 | 固定 `n=128`、`p=8..20`，只运行 `pminv_m` 广义谱；13个案例顺序执行、独立输出、可断点续跑，默认只 dry-run |
+| `run_periodic_mass_condition_uniform_p20_p40_n128_batch_2d.sh` | 均匀周期次数延伸二维批次 | 固定 `n=128`、`p=20..40`，只运行21个 `pminv_m` 广义谱；`p=20` 与前批重叠，独立输出、可断点续跑，默认只 dry-run |
 | `create_periodic_mass_condition_excel.py` | 周期谱格式化工作簿生成器 | 严格校验135行、123成功、12个不支持；输出条件数、谱精度、时间、稀疏度、宏观评价、新旧有效结果对比和原始数据 |
 | `create_periodic_mass_condition_nonuniform_excel.py` | 非均匀周期谱工作簿生成器 | 校验固定135行网格和knot统计；输出条件数、谱精度、时间、稀疏度、均匀数值对比、全部原始数据及独立复现所需的非均匀规则与文件指纹，不写主观结论 |
+| `create_periodic_mass_condition_uniform_high_p_n128_excel.py` | 均匀周期高次数谱工作簿生成器 | 严格校验 `p=8..20` 的13个 `n=128,pminv_m` 成功结果；输出谱极值、条件数、精度、迭代、稀疏度、时间、复现信息和原始数据，不写主观结论 |
+| `create_periodic_mass_condition_uniform_p3_p24_n128_excel.py` | 均匀周期跨批合并工作簿生成器 | 合并 `p=3..7`、`p=8..20` 和延伸批次的 `p=21..24`，核对重叠点 `p=20`，输出 `p=3..24` 条件数折线图、数值表、来源和高次数瓶颈说明 |
 | `run_derivative_greville_1d.sh` | 新 derivative-space Greville mass 一维单例 | 显式组装 `D,T,M_g,B,P,K_s`，可选 GHEP 与 CG 真残差，输出 CSV |
 | `run_derivative_greville_2d.sh` | 新 derivative-space Greville mass 二维单例 | 支持非正方形 `Ex,Ey` 与物理矩形 `Lx,Ly`；两套混合次数导数空间显式组装 |
 | `run_derivative_greville_1d_sweep.sh` | 新预条件器一维顺序扫描 | 默认 `p={2,3,4,6,8}`、`E={8,16,32,64,128}`，逐例释放后再运行下一例 |
@@ -142,6 +146,95 @@ work/logs/periodic_mass_condition_batch_2d_shift_invert/
 `comparison_manifest.tsv`。之后续跑不会覆盖已经冻结且与当前旧 summary 不同的基线
 快照。`RESUME=1` 只复用新结果树中的成功日志，因此不会把旧方法结果误当成新方法
 结果。若只想核对 135 个命令和 rank 规划，省略 `BATCH_DRY_RUN=0` 即可。
+
+固定均匀周期网格 `128x128` 的高次数扫描使用独立入口，只计算
+`pminv_m`，即完整二维广义问题 \(Mv=\lambda P_Mv\)：
+
+```bash
+# 默认dry-run，列出p=8,...,20的13个任务
+./work/run_periodic_mass_condition_uniform_high_p_n128_batch_2d.sh
+
+# 正式顺序运行；重复同一命令可断点续跑
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_uniform_high_p_n128_batch_2d.sh
+```
+
+默认使用2个MPI ranks和单线程BLAS，可通过 `MPI_RANKS` 覆盖。EPS默认仍为
+`EPS_TOL=1e-8`、`EPS_NCV=40`、`EPS_MAX_IT=10000`，并保留现有最小Ritz值稳定性
+后备判据及特征对残差记录。结果与控制台日志分别写入：
+
+```text
+work/results/periodic_mass_condition_uniform_high_p_n128_batch_2d/
+work/logs/periodic_mass_condition_uniform_high_p_n128_batch_2d/
+```
+
+`manifest.tsv` 固化次数、网格、目标、MPI ranks和EPS设置；`summary.tsv` 保存13个
+案例的谱极值、条件数、迭代、误差、收敛判据与计时。该入口不计算单独的
+\(\kappa(M)\) 或 \(\kappa(P_M)\)。
+
+该批次现已完成，13个案例全部为 `success`，且最小特征值全部由 `residual` 判据
+收敛。生成格式化工作簿：
+
+```bash
+python3 work/create_periodic_mass_condition_uniform_high_p_n128_excel.py
+```
+
+输出文件为：
+
+```text
+work/results/periodic_mass_condition_uniform_high_p_n128_batch_2d/periodic_mass_condition_uniform_high_p_n128.xlsx
+```
+
+工作簿包含 `条件数总览`、`谱精度与迭代`、`等价稀疏度`、`运行时间`、
+`实验与复现说明` 和 `原始数据` 六张表；只记录数值、状态和复现信息，不添加
+p-robustness 等结果判断。
+
+把上述批次与早期 `p=3..7,n=128,pminv_m` 结果合并，并补入延伸批次中仍可靠的
+`p=21..24`，运行：
+
+```bash
+python3 work/create_periodic_mass_condition_uniform_p3_p24_n128_excel.py
+```
+
+输出为：
+
+```text
+work/results/periodic_mass_condition_uniform_p3_p24_n128_combined/periodic_mass_condition_uniform_p3_p24_n128.xlsx
+```
+
+该工作簿逐行标记三段数据来源，严格核对后两批重叠的 `p=20`，并在 `条件数总览`
+中嵌入 `κ(P⁻¹M)` 随 `p` 变化的折线图。`实验与瓶颈说明` 记录 `p=25,26` 的循环
+符号参考偏差，以及 `p=27..40` 的双精度正定性失败；这些点不进入 `p=3..24` 的
+有效数值表。原有两个工作簿保持不变。
+
+继续扫描 `p=20,...,40` 时使用另一个独立入口；`p=20` 被有意保留为与上一批的
+重叠校验点：
+
+```bash
+# 默认dry-run，列出21个任务
+./work/run_periodic_mass_condition_uniform_p20_p40_n128_batch_2d.sh
+
+# 正式顺序运行；重复同一命令可断点续跑
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_uniform_p20_p40_n128_batch_2d.sh
+```
+
+该批仍固定均匀周期 `128x128`，只计算 `pminv_m`，默认使用2个MPI ranks并沿用
+`EPS_TOL=1e-8`、`EPS_NCV=40`、`EPS_MAX_IT=10000`。结果写入：
+
+```text
+work/results/periodic_mass_condition_uniform_p20_p40_n128_batch_2d/
+work/logs/periodic_mass_condition_uniform_p20_p40_n128_batch_2d/
+```
+
+`manifest.tsv` 记录21个次数、重叠次数、MPI ranks和EPS设置；`summary.tsv` 保留
+谱极值、条件数、迭代、误差、判据和计时。正式运行已完成全部21次尝试：
+`p=20..26` 共7例成功，`p=27..40` 共14例失败。`p=27..38` 的EPS最小广义
+Ritz值为非正并被SPD检查拒绝；`p=39,40` 在SLEPc以 \(P\) 为内积做正交化时报告
+度量数值不定。该现象与一维 \(P=T^TM_gT\) 的条件数随次数快速增长、二维张量积
+进一步平方放大一致；现有结果不得把失败点汇总为有效条件数。
+此外，循环符号诊断表明 `p=25,26` 虽为 `success`，所得条件数相对参考值已分别
+偏离约 `5.1e-3` 和 `2.35e-1`，不能只根据EPS残差判为可靠。
 
 确定性非均匀对照使用独立入口：
 

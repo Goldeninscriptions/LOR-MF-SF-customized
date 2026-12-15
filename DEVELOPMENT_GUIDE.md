@@ -260,8 +260,12 @@ F_y(s)=s+\frac{0.25}{4\pi}
 | `work/run_periodic_mass_condition_2d.sh`、`run_periodic_mass_condition_batch_2d.sh` | 周期标量质量的单例与通用顺序二维 EPS 批次；默认复用 \(p=3..7,n=4..1024\) 网格并记录当前不支持的 \(n\le p\) 组合 |
 | `work/run_periodic_mass_condition_shift_invert_batch_2d.sh` | 固定复跑完整 135 组合的 shift-and-invert 对照入口；写入独立结果/日志目录并快照旧 summary，不修改首批结果 |
 | `work/run_periodic_mass_condition_nonuniform_batch_2d.sh` | 以固定的两套不同非均匀周期 knot pattern 复用同一 135 组合；独立输出、可断点续跑，默认只生成计划 |
+| `work/run_periodic_mass_condition_uniform_high_p_n128_batch_2d.sh` | 固定均匀周期网格 \(128^2\)，顺序计算 \(p=8,\ldots,20\) 的13个广义谱 \(Mv=\lambda P_Mv\)；独立输出、可断点续跑，默认只生成计划 |
+| `work/run_periodic_mass_condition_uniform_p20_p40_n128_batch_2d.sh` | 在同一均匀周期网格 \(128^2\) 上顺序计算 \(p=20,\ldots,40\) 的21个广义谱；只运行 `pminv_m`，以 \(p=20\) 与前批重叠校验，独立输出且默认只生成计划 |
 | `work/create_periodic_mass_condition_excel.py` | 校验新周期批次 135 行状态并生成格式化 Excel，汇总条件数、谱精度、时间、稀疏度、\(h\)-不变性及新旧共同有效结果差异 |
 | `work/create_periodic_mass_condition_nonuniform_excel.py` | 校验非均匀周期批次的135行状态、profile和网格统计，生成含条件数、谱精度、时间、稀疏度、原始数据、解析knot规则、周期延拓、运行参数及文件指纹的工作簿；不写主观结论 |
+| `work/create_periodic_mass_condition_uniform_high_p_n128_excel.py` | 校验高次数均匀周期批次的13个广义谱结果，生成条件数、谱精度、迭代、稀疏度、时间、复现信息和全部原始字段工作簿；不写主观结论 |
+| `work/create_periodic_mass_condition_uniform_p3_p24_n128_excel.py` | 合并均匀周期 `n=128` 的三段批次结果为 `p=3,...,24` 工作簿；逐行记录来源、校验 `p=20` 重叠值，嵌入条件数随次数变化图，并记录 `p>=25` 的当前数值瓶颈 |
 
 `work/` 中其他求解、FD、truncated-Cholesky 和历史批处理是实验资产；其存在不改变
 本节所列研究优先级。
@@ -364,3 +368,33 @@ ctest --test-dir build --output-on-failure
   支持组合成功，12 个 \(n\le p\) 组合为 `unsupported`，没有失败。新增独立工作簿
   生成器，固化解析knot公式、周期延拓、构建/运行/EPS参数、SHA-256指纹和全部原始
   字段；数据页只展示数值、状态及相对比值，不加入 p/h-robustness 主观结论。
+- **2026-12-15 均匀周期高次数批次与工作簿**：新增固定 \(n_x=n_y=128\)、
+  \(p=8,\ldots,20\) 的独立批次入口，只计算广义问题
+  \(Mv=\lambda P_Mv\) 及 \(\kappa(P_M^{-1}M)\)。共13个支持组合，沿用完整二维
+  SLEPc EPS、周期张量 \(P_M^{-1}\) 精确动作、残差与Ritz稳定性记录；默认dry-run，
+  正式结果与先前均匀批次分目录保存。通用周期批处理的dry-run同步改为遵循显式
+  `MPI_RANKS`，使预览命令与正式运行使用相同的rank数。全批次现已完成，13个案例
+  均为 `success` 且最小特征值均由 `residual` 判据收敛。新增独立工作簿生成器，
+  汇总谱极值、条件数、迭代、误差、稀疏度和时间，并保留复现设置、文件指纹及全部
+  原始字段。
+- **2026-12-15 均匀周期次数延伸批次与高次数数值诊断**：新增固定 \(n_x=n_y=128\)、
+  \(p=20,\ldots,40\) 的独立批次入口，继续只计算广义问题
+  \(Mv=\lambda P_Mv\)。共21个支持组合；\(p=20\) 有意与已完成的
+  \(p=8,\ldots,20\) 批次重叠，用于跨批结果核对。批次沿用相同二维EPS、默认
+  2个MPI ranks、单线程BLAS、容差和稳定性记录，结果写入新的独立目录。正式运行中
+  \(p=20,\ldots,26\) 的7例成功，\(p=27,\ldots,40\) 的14例失败：前12个失败点的
+  最小广义Ritz值被算成非正数，\(p=39,40\) 则在SLEPc的 \(P\)-内积正交化阶段直接
+  报告度量数值不定。一维因子诊断显示 \(p=27\) 时
+  \(\kappa(P^{1D})\approx7.21\times10^{10}\)，二维张量度量的条件数约为其平方，
+  已远超双精度稳定表示范围；因此当前证据指向高次数下的浮点正定性丢失，而非
+  knot周期延拓或批处理状态错误。均匀循环符号的独立一维诊断还显示，虽然
+  \(p=25,26\) 被EPS标为成功，其二维条件数相对符号参考值已分别偏离约
+  \(5.1\times10^{-3}\) 和 \(2.35\times10^{-1}\)；因此这两点不能仅凭小残差视为
+  可靠，而 \(p\le24\) 尚未出现同量级的劣化。
+- **2026-12-15 均匀周期跨批工作簿**：新增独立生成器，把全量shift-and-invert
+  批次的 \(p=3,\ldots,7\)、高次数批次的 \(p=8,\ldots,20\) 和延伸批次的
+  \(p=21,\ldots,24\) 合并为固定 \(128^2\) 网格上的22行有效结果。生成时逐字段
+  核对两批重复的 \(p=20\)，保留每行来源和输入SHA-256，并在条件数总览中嵌入
+  \(\kappa(P_M^{-1}M)\) 随 \(p\) 的折线图。说明页记录 \(p=25,26\) 的参考偏差、
+  \(p=27,\ldots,38\) 的非正Ritz值、\(p=39,40\) 的度量数值不定和二维张量度量的
+  条件数尺度；原有分批工作簿不被覆盖。
