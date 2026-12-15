@@ -51,6 +51,11 @@ fi
 
 lx=${LX:-2}
 ly=${LY:-1}
+knot_profile=${KNOT_PROFILE:-uniform}
+case "$knot_profile" in
+  uniform|nonuniform_xy_sine) ;;
+  *) echo "KNOT_PROFILE must be uniform or nonuniform_xy_sine" >&2; exit 2 ;;
+esac
 if [[ -n ${MPI_RANKS:-} ]]; then
   mpi_ranks=$MPI_RANKS
 elif (( elements <= 64 )); then
@@ -86,10 +91,11 @@ else
   eigmin_transform_args=(-eigmin_st_type sinvert -eigmin_eps_target 0 -eigmin_eps_target_magnitude)
 fi
 mkdir -p "$(dirname "$result_file")"
-echo "[run] periodic mass p=$degree n=${elements}x${elements} target=$requested_target backend=slepc_eps_full_2d ranks=$mpi_ranks output=$result_file"
+echo "[run] periodic mass p=$degree n=${elements}x${elements} target=$requested_target knot_profile=$knot_profile backend=slepc_eps_full_2d ranks=$mpi_ranks output=$result_file"
 "$mpi_launcher" "${mpi_extra_args[@]}" -n "$mpi_ranks" "$driver" \
   -spectral_target "$driver_target" \
   -p "$degree" -n "$elements" \
+  -knot_profile "$knot_profile" \
   -lx "$lx" -ly "$ly" \
   -eps_tol "$eps_tol" -eps_max_it "$eps_max_it" -eps_ncv "$eps_ncv" \
   -eigmax_st_type shift \

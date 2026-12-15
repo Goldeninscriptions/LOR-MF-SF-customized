@@ -17,7 +17,7 @@ driver，以及支撑性求解后端验证。当前研究重点是 derivative-Gr
 | `truncated_cholesky_1d_test.cpp` | 待定 truncated-Cholesky 历史分支的回归测试 |
 | `periodic_bspline_1d_test.cpp` | 一维周期 knot/基函数/质量因子回归：覆盖均匀 \(p=1,\ldots,5\) 及非均匀 knot，验证周期平移、单位分解、导数和、直接质量阵的循环性、SPD、\(p=1\) 精确性及 Kronecker 可组合性 |
 | `periodic_mass_assembly_benchmark.cpp` | 直接周期质量组装微基准：分别形成 1D、2D、3D 显式质量矩阵，只测组装而不测求解或应用 |
-| `periodic_mass_condition_2d.cpp` | 周期二维标量质量谱入口：以分布式张量 MatShell 表示 \(M,P_M\)，用完整二维 SLEPc EPS 求两组标准条件数和一组广义条件数；标准最小值使用精确周期张量 shift-and-invert |
+| `periodic_mass_condition_2d.cpp` | 周期二维标量质量谱入口：以分布式张量 MatShell 表示 \(M,P_M\)，用完整二维 SLEPc EPS 求两组标准条件数和一组广义条件数；支持均匀及固定 `nonuniform_xy_sine` 两方向 knot profile，标准最小值使用精确周期张量 shift-and-invert |
 
 ## Driver 对象关系
 
@@ -101,6 +101,13 @@ mpirun -n 1 ./build/periodic_mass_condition_2d \
 最小值采用零位移 shift-and-invert，分别以循环带状 Woodbury 精确应用张量
 \(M^{-1}\) 或 \(P_M^{-1}\)；广义 EPS 使用 \(P_M^{-1}\) 作为度量逆。结果仍来自
 完整二维 EPS，当前要求 `n>p`。
+
+非均匀小案例增加
+`-knot_profile nonuniform_xy_sine`。该 profile 不使用随机数：对
+`s_i=i/n` 分别应用固定的 x/y 正弦单调映射，再由
+`periodic_extended_knots_1d` 复制末端/开头的 `p` 个 spans 完成周期延拓。映射与
+`p` 无关，因此同一 `n` 下次数比较使用完全相同的 knot vectors；结果文件额外记录
+`h_x_min/max`、`h_y_min/max` 和两个 mesh ratio。
 
 端到端 assembled driver 示例：
 

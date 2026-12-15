@@ -86,6 +86,24 @@ add_test(NAME periodic_mass_condition_2d_preconditioner_shift_invert
   COMMAND $<TARGET_FILE:periodic_mass_condition_2d>
           -spectral_target preconditioner -p 3 -n 8 -lx 2 -ly 1
           -output ${CMAKE_CURRENT_BINARY_DIR}/periodic_mass_condition_2d_preconditioner.log)
+add_test(NAME periodic_mass_condition_2d_nonuniform_mass
+  COMMAND $<TARGET_FILE:periodic_mass_condition_2d>
+          -spectral_target mass -knot_profile nonuniform_xy_sine
+          -p 3 -n 8 -lx 2 -ly 1 -eps_tol 1e-10 -eps_max_it 1000
+          -eps_ncv 20 -eigmin_eps_stability_stop false
+          -output ${CMAKE_CURRENT_BINARY_DIR}/periodic_mass_condition_2d_nonuniform_mass.log)
+add_test(NAME periodic_mass_condition_2d_nonuniform_preconditioner
+  COMMAND $<TARGET_FILE:periodic_mass_condition_2d>
+          -spectral_target preconditioner -knot_profile nonuniform_xy_sine
+          -p 3 -n 8 -lx 2 -ly 1 -eps_tol 1e-10 -eps_max_it 1000
+          -eps_ncv 20 -eigmin_eps_stability_stop false
+          -output ${CMAKE_CURRENT_BINARY_DIR}/periodic_mass_condition_2d_nonuniform_preconditioner.log)
+add_test(NAME periodic_mass_condition_2d_nonuniform_preconditioned
+  COMMAND $<TARGET_FILE:periodic_mass_condition_2d>
+          -spectral_target preconditioned -knot_profile nonuniform_xy_sine
+          -p 3 -n 8 -lx 2 -ly 1 -eps_tol 1e-10 -eps_max_it 1000
+          -eps_ncv 20 -eigmin_eps_stability_stop false
+          -output ${CMAKE_CURRENT_BINARY_DIR}/periodic_mass_condition_2d_nonuniform_preconditioned.log)
 add_test(NAME greville_mass_preconditioner
   COMMAND greville_mass_preconditioner_test)
 add_test(NAME greville_mass_pc_application

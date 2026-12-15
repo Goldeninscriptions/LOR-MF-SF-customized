@@ -197,6 +197,24 @@ shift-and-invert，并分别通过周期一维因子的循环带状 Woodbury 精
 EPS。该能力仅覆盖张量标量质量谱；高维周期刚度、一般周期 PDE 边界拓扑和端到端
 PDE 求解仍属待实现。
 
+非均匀二维对照使用确定性且与次数 \(p\) 无关的归一化映射。在
+\(s_i=i/E\) 上定义
+
+\[
+F_x(s)=s+\frac{0.35}{2\pi}\sin(2\pi s),
+\qquad
+F_y(s)=s+\frac{0.25}{4\pi}
+\left[\sin(4\pi s+\pi/3)-\sin(\pi/3)\right],
+\]
+
+并取 \(x_i=L_xF_x(s_i)\)、\(y_i=L_yF_y(s_i)\)。两方向使用不同的非均匀
+周期 knot pattern；映射导数分别不小于 \(0.65\) 和 \(0.75\)，因此严格单调且网格比
+随 \(E\) 有界。相同 \(E\) 的所有 \(p\) 共用同一组 knots，不同 \(E\) 是同一连续
+分布的嵌套采样口径。物理区间外仍严格复制本周期末端/开头各 \(p\) 个 span，而不是
+随机扰动或重复端点。此时一维因子一般不再是 circulant，但仍是带首尾耦合的循环
+带状矩阵；现有 Woodbury 后端从实际稀疏系数提取普通带状部分和边界修正，不假设
+平移不变，因此继续用于精确的谱变换逆动作。
+
 ## 3. 核心源码映射
 
 ### 3.1 数学构造
@@ -241,7 +259,9 @@ PDE 求解仍属待实现。
 | `work/run_original_mass_condition_batch_2d.sh` | 原始标量 \(M,P_M,M/P_M\) 的二维谱批次 |
 | `work/run_periodic_mass_condition_2d.sh`、`run_periodic_mass_condition_batch_2d.sh` | 周期标量质量的单例与通用顺序二维 EPS 批次；默认复用 \(p=3..7,n=4..1024\) 网格并记录当前不支持的 \(n\le p\) 组合 |
 | `work/run_periodic_mass_condition_shift_invert_batch_2d.sh` | 固定复跑完整 135 组合的 shift-and-invert 对照入口；写入独立结果/日志目录并快照旧 summary，不修改首批结果 |
+| `work/run_periodic_mass_condition_nonuniform_batch_2d.sh` | 以固定的两套不同非均匀周期 knot pattern 复用同一 135 组合；独立输出、可断点续跑，默认只生成计划 |
 | `work/create_periodic_mass_condition_excel.py` | 校验新周期批次 135 行状态并生成格式化 Excel，汇总条件数、谱精度、时间、稀疏度、\(h\)-不变性及新旧共同有效结果差异 |
+| `work/create_periodic_mass_condition_nonuniform_excel.py` | 校验非均匀周期批次的135行状态、profile和网格统计，生成含条件数、谱精度、时间、稀疏度、原始数据、解析knot规则、周期延拓、运行参数及文件指纹的工作簿；不写主观结论 |
 
 `work/` 中其他求解、FD、truncated-Cholesky 和历史批处理是实验资产；其存在不改变
 本节所列研究优先级。
@@ -287,8 +307,8 @@ ctest --test-dir build --output-on-failure
 
 1. 继续验证 \(M_{\partial}\) 与 \(T^TM_gT\)、\(K\) 与 \(P_K\) 的谱关系；
 2. 继续验证原始标量 \(M\) 与 \(P_M\) 的谱关系，并严格与导数质量结构分开；
-3. 运行并分析已准备的二维周期 \(M\)、\(P_M^{\mathrm{per}}\) 与广义问题的
-   \(h/p\) EPS 批次，再决定周期刚度和 PDE 求解器的集成顺序；
+3. 基于已完成的二维均匀/确定性非均匀周期 \(M\)、\(P_M^{\mathrm{per}}\) 与广义
+   EPS 批次，决定周期刚度和 PDE 求解器的集成顺序；
 4. 为 \((\alpha M+\beta K)u=b\) 研究组合预条件器
    \(\alpha P_M+\beta P_K\)，但在完成集成和验证前只标记为“待实现”；
 5. 比较显式稀疏应用的组装、内存、PCApply 和端到端时间；
@@ -337,3 +357,10 @@ ctest --test-dir build --output-on-failure
   12 个 `unsupported`。工作簿保留全部原始字段，并分别展示条件数、谱极值/误差、
   EPS 时间、等价稀疏度、固定 \(p\) 的跨 \(n\) 相对跨度及114个新旧共同有效案例；
   不把旧批9个失败案例伪装成可比较数值。
+- **2026-12-15 非均匀周期谱批次与工作簿**：`periodic_mass_condition_2d` 新增
+  `-knot_profile nonuniform_xy_sine`，在两个方向使用上述不同、确定性、与 \(p\) 无关
+  的单调映射，并继续按周期复制边界 spans。新增独立 135 组合批次入口；结果日志和
+  summary 记录 profile、四个方向 span 极值及两个网格比。全批次现已完成：123 个
+  支持组合成功，12 个 \(n\le p\) 组合为 `unsupported`，没有失败。新增独立工作簿
+  生成器，固化解析knot公式、周期延拓、构建/运行/EPS参数、SHA-256指纹和全部原始
+  字段；数据页只展示数值、状态及相对比值，不加入 p/h-robustness 主观结论。

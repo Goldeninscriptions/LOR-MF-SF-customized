@@ -11,7 +11,7 @@
 | 分类 | 当前解释 |
 |---|---|
 | 当前核心 | `run_eps_derivative_greville_condition_batch_2d.sh`、`run_derivative_mass_condition_batch_2d.sh`、`run_original_mass_condition_batch_2d.sh` 及其结果解析器；分别研究 \(P_K/K\)、混合导数质量近似、原始标量 \(P_M/M\) |
-| 当前周期谱支撑 | `run_periodic_mass_condition_2d.sh`、`run_periodic_mass_condition_batch_2d.sh` | 用完整二维 SLEPc EPS 研究周期 \(M,P_M,P_M^{-1}M\)；shift-and-invert 全量复跑已完成，123 个支持组合全部成功 |
+| 当前周期谱支撑 | `run_periodic_mass_condition_2d.sh` 与均匀/确定性非均匀批次入口用完整二维 SLEPc EPS 研究周期 \(M,P_M,P_M^{-1}M\)；两批全量实验均已完成 |
 | 支撑/对照 | 求解器、AMG/Jacobi、FD、K-FD、强扩展和内存脚本；用于解释核心预条件器的实际成本 |
 | 基线 | `lor_q1`、Greville/Demko Q1 LOR、高阶 K-GAMG/Jacobi |
 | 待定历史分支 | 所有 `trunc_chol*` 脚本和结果；保留以便复核，但当前不优先推进 |
@@ -39,7 +39,9 @@
 | `run_periodic_mass_condition_2d.sh` | 周期 `(p,p)` 标量质量谱单例 | 启动 MPI/SLEPc，接受 `m|pm|pminv_m`；标准最小值使用零位移 shift-and-invert，默认物理域为 \((0,2)\times(0,1)\) |
 | `run_periodic_mass_condition_batch_2d.sh` | 周期标量质量二维大规模谱批次 | 默认沿用 `p=3..7,n=4..1024` 和三个 target，顺序执行、断点续跑、TSV 汇总；`n<=p` 记为 `unsupported`，汇总同时记录最小/最大值谱变换，默认只 dry-run |
 | `run_periodic_mass_condition_shift_invert_batch_2d.sh` | 周期 shift-and-invert 新旧后端对照复跑 | 固定完整 135 组合和独立输出树；冻结旧 summary、拒绝覆盖旧结果，复用通用批次的顺序执行与断点续跑，默认只 dry-run |
+| `run_periodic_mass_condition_nonuniform_batch_2d.sh` | 确定性非均匀周期二维批次 | 固定同一 135 组合；x/y 使用不同且与 `p` 无关的单调正弦 knot 映射，结果写入独立目录，默认只 dry-run |
 | `create_periodic_mass_condition_excel.py` | 周期谱格式化工作簿生成器 | 严格校验135行、123成功、12个不支持；输出条件数、谱精度、时间、稀疏度、宏观评价、新旧有效结果对比和原始数据 |
+| `create_periodic_mass_condition_nonuniform_excel.py` | 非均匀周期谱工作簿生成器 | 校验固定135行网格和knot统计；输出条件数、谱精度、时间、稀疏度、均匀数值对比、全部原始数据及独立复现所需的非均匀规则与文件指纹，不写主观结论 |
 | `run_derivative_greville_1d.sh` | 新 derivative-space Greville mass 一维单例 | 显式组装 `D,T,M_g,B,P,K_s`，可选 GHEP 与 CG 真残差，输出 CSV |
 | `run_derivative_greville_2d.sh` | 新 derivative-space Greville mass 二维单例 | 支持非正方形 `Ex,Ey` 与物理矩形 `Lx,Ly`；两套混合次数导数空间显式组装 |
 | `run_derivative_greville_1d_sweep.sh` | 新预条件器一维顺序扫描 | 默认 `p={2,3,4,6,8}`、`E={8,16,32,64,128}`，逐例释放后再运行下一例 |
@@ -89,7 +91,7 @@
 | \(K,P_K\) 与 \(K/P_K\) | `assembled_driver.cpp` | `run_eps_derivative_greville_condition_batch_2d.sh` | `TARGETS_LIST="k p pinv_k"` 下的两组标准条件数和一组广义条件数 |
 | 混合导数质量块 | `derivative_mass_condition_2d.cpp` | `run_derivative_mass_condition_batch_2d.sh` | exact/Greville 两类二维标准条件数 |
 | 标量 \(M,P_M,M/P_M\) | `greville_mass_condition_driver.cpp` | `run_original_mass_condition_batch_2d.sh` | 三组二维谱结果 |
-| 周期标量 \(M,P_M,M/P_M\) | `periodic_mass_condition_2d.cpp` | `run_periodic_mass_condition_batch_2d.sh` | 完整二维 EPS 的两组标准谱与一组广义谱 |
+| 周期标量 \(M,P_M,M/P_M\) | `periodic_mass_condition_2d.cpp` | `run_periodic_mass_condition_batch_2d.sh`、`run_periodic_mass_condition_nonuniform_batch_2d.sh` | 均匀或确定性非均匀 knots 上完整二维 EPS 的两组标准谱与一组广义谱 |
 
 三组脚本默认覆盖各自声明的 \(p,n\) 网格，逐案例顺序执行，支持断点续跑，并把失败、
 未选择和成功分开记录。原始标量质量和混合导数质量脚本支持 `BATCH_DRY_RUN=1`；
@@ -140,6 +142,50 @@ work/logs/periodic_mass_condition_batch_2d_shift_invert/
 `comparison_manifest.tsv`。之后续跑不会覆盖已经冻结且与当前旧 summary 不同的基线
 快照。`RESUME=1` 只复用新结果树中的成功日志，因此不会把旧方法结果误当成新方法
 结果。若只想核对 135 个命令和 rank 规划，省略 `BATCH_DRY_RUN=0` 即可。
+
+确定性非均匀对照使用独立入口：
+
+```bash
+# 默认 dry-run，先核对 135 行计划
+./work/run_periodic_mass_condition_nonuniform_batch_2d.sh
+
+# 正式顺序运行并允许失败后继续；再次执行同一命令即可断点续跑
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_nonuniform_batch_2d.sh
+```
+
+该批次不含随机扰动。对 `s_i=i/n` 固定使用
+
+\[
+F_x(s)=s+\frac{0.35}{2\pi}\sin(2\pi s),\qquad
+F_y(s)=s+\frac{0.25}{4\pi}
+\left[\sin(4\pi s+\pi/3)-\sin(\pi/3)\right].
+\]
+
+同一 `n` 的所有 `p` 使用同一断点集，不同 `n` 从同一连续映射采样；两映射严格
+单调且网格比随 `n` 有界。延拓仍复制末端 `p` 个 spans 到左侧、开头 `p` 个 spans
+到右侧。结果和控制台日志分别位于
+`work/results/periodic_mass_condition_nonuniform_batch_2d/` 与
+`work/logs/periodic_mass_condition_nonuniform_batch_2d/`；`manifest.tsv` 固化映射，
+`summary.tsv` 额外记录 profile、四个 span 极值和两个 mesh ratio。该目录与两批均匀
+结果完全分离。
+
+该批次已完成，`summary.tsv` 含 123 个 `success`、12 个按设计记录的
+`unsupported`，没有 `failed`。生成独立可复现工作簿：
+
+```bash
+python3 work/create_periodic_mass_condition_nonuniform_excel.py
+```
+
+输出文件为：
+
+```text
+work/results/periodic_mass_condition_nonuniform_batch_2d/periodic_mass_condition_numbers_2d_nonuniform.xlsx
+```
+
+工作簿的数据展示沿用前一周期谱工作簿的条件数、谱精度、稀疏度、时间和原始数据
+粒度；另附非均匀映射、周期延拓、运行命令、EPS参数和SHA-256文件指纹。表内只给出
+数值、状态和相对比值，不给出 p/h-robustness 等主观判断。
 
 全量结果完成后生成与此前条件数实验同风格的 Excel：
 

@@ -287,6 +287,31 @@ python3 work/create_periodic_mass_condition_excel.py
 输出为
 `work/results/periodic_mass_condition_batch_2d_shift_invert/periodic_mass_condition_numbers_2d_shift_invert.xlsx`。
 
+额外的确定性非均匀周期对照使用两方向不同的解析 knot pattern，但沿用完全相同的
+`p=3..7`、`n=4..1024` 和三个谱 target。默认只预览：
+
+```bash
+./work/run_periodic_mass_condition_nonuniform_batch_2d.sh
+
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_nonuniform_batch_2d.sh
+```
+
+该入口不使用随机数：相同 `n` 的所有 `p` 共用同一物理断点，不同 `n` 从固定的
+连续正弦映射采样。x/y 映射不同，周期外延拓分别复制当前周期末端和开头的 `p` 个
+span。结果写入 `work/results/periodic_mass_condition_nonuniform_batch_2d/`，不会覆盖
+均匀批次。该批次现已完成：135 个登记组合中 123 个成功，12 个 `n<=p` 组合按
+设计记为 `unsupported`。可生成包含完整复现说明的工作簿：
+
+```bash
+python3 work/create_periodic_mass_condition_nonuniform_excel.py
+```
+
+输出为
+`work/results/periodic_mass_condition_nonuniform_batch_2d/periodic_mass_condition_numbers_2d_nonuniform.xlsx`。
+其中记录两方向解析 knot 公式、周期延拓、运行参数、输入文件指纹和全部原始数据；
+结果页只陈列数值及相对比值，不写入 robustness 结论。
+
 默认沿用上一标量质量实验的 `p=3..7`、`n=4,8,...,1024` 和
 `m|pm|pminv_m` 三个 target。当前周期基础要求 `n>p`，不满足的组合在 summary
 中记为 `unsupported`。三个条件数均由完整二维 SLEPc EPS 计算；广义问题只在
