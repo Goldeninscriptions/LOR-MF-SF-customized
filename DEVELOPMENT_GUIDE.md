@@ -25,7 +25,7 @@ Greville 点上的低阶一致质量阵和配置矩阵 \(T\)，近似高阶 B-sp
 |---|---|---|
 | 当前核心 | derivative-Greville 刚度近似 \(P_K\) | 显式 1D/2D 组装、谱分析和求解集成是主要代码路径 |
 | 当前核心 | Greville 标量质量近似 \(P_M\) | 研究 \(M\)、\(P_M\) 及广义问题 \(Mv=\lambda P_Mv\) |
-| 支撑能力 | 周期 B-spline 标量质量谱实验 | 已有一维周期基函数与 \(M,T,M_g,T^TM_gT\) 因子，以及二维分布式 MatShell/SLEPc EPS 条件数批次；尚未接入高维周期 PDE |
+| 支撑能力 | 周期 B-spline 标量质量谱实验 | 已有一维周期基函数与 \(M,T,M_g,T^TM_gT\) 因子、一维显式矩阵 EPS 批次，以及二维分布式 MatShell/SLEPc EPS 条件数批次；尚未接入高维周期 PDE |
 | 支撑能力 | EPS/SLEPc、PETSc KSP、AMG/Jacobi/CG | 用于测量和应用核心预条件器，不是新的数学构造 |
 | 支撑能力 | FD 与高阶 \(K\)-FD | 性能与内存对照；二维为分布式实现，三维为中等规模诊断后端 |
 | 基线对照 | Greville/Demko Q1 LOR、高阶 \(K\)-GAMG/Jacobi | 保留用于公平比较，不作为当前新算法 |
@@ -197,6 +197,13 @@ shift-and-invert，并分别通过周期一维因子的循环带状 Woodbury 精
 EPS。该能力仅覆盖张量标量质量谱；高维周期刚度、一般周期 PDE 边界拓扑和端到端
 PDE 求解仍属待实现。
 
+一维谱入口则直接把上述 \(E\times E\) 的 \(M\) 和 \(P_M^{\mathrm{per}}\) 转为
+PETSc 顺序 AIJ 矩阵，并由 SLEPc EPS 求解完整广义 Hermitian-definite 问题
+\(Mv=\lambda P_M^{\mathrm{per}}v\)。固定 \(E=128\) 的高次数批次默认使用 EPS 的
+LAPACK 后端、单 MPI rank 和严格残差判据，不启用 Ritz 稳定性提前停止；它既不从
+二维条件数开方，也不用 Fourier 符号替代 EPS。由于度量矩阵自身仍可能在极高次数
+下丢失双精度正定性，批次必须保留失败状态并禁止把失败点写成有效条件数。
+
 非均匀二维对照使用确定性且与次数 \(p\) 无关的归一化映射。在
 \(s_i=i/E\) 上定义
 
@@ -252,12 +259,14 @@ F_y(s)=s+\frac{0.25}{4\pi}
 | `examples/greville_mass_condition_driver.cpp` | 比较原始二维标量 \(M\)、\(P_M\) 和 \(Mv=\lambda P_Mv\) |
 | `examples/periodic_bspline_1d_test.cpp` | 验证周期 knot、跨周期值/导数、单位分解、直接组装质量阵的循环/SPD 性及二维 Kronecker 可组合性 |
 | `examples/periodic_mass_assembly_benchmark.cpp` | 串行 Release 计时直接周期积分的 1D 因子组装，以及由这些因子显式 Kronecker 展开的 2D/3D 周期质量阵组装 |
+| `examples/periodic_mass_condition_1d.cpp` | 把一维周期 \(M\) 与 \(P_M\) 组装为顺序 AIJ 矩阵，用 SLEPc EPS 直接求广义谱极值与条件数；默认支持完整 LAPACK EPS 后端 |
 | `examples/periodic_mass_condition_2d.cpp` | 用完整二维 SLEPc EPS 计算周期 \(M\)、\(P_M\) 与广义 \(M/P_M\) 的谱极值和条件数 |
 | `examples/assembled_driver.cpp` | 端到端 Laplace 求解、误差和性能入口 |
 | `work/run_eps_derivative_greville_condition_batch_2d.sh` | \(P_K\) 与 \(K/P_K\) 的二维谱批次；显式选择 `TARGETS_LIST="k p pinv_k"` 时同时计算 \(K\) |
 | `work/run_derivative_mass_condition_batch_2d.sh` | 精确混合导数质量与其 \(T^TM_gT\) 近似的二维谱批次 |
 | `work/run_original_mass_condition_batch_2d.sh` | 原始标量 \(M,P_M,M/P_M\) 的二维谱批次 |
 | `work/run_periodic_mass_condition_2d.sh`、`run_periodic_mass_condition_batch_2d.sh` | 周期标量质量的单例与通用顺序二维 EPS 批次；默认复用 \(p=3..7,n=4..1024\) 网格并记录当前不支持的 \(n\le p\) 组合 |
+| `work/run_periodic_mass_condition_1d.sh`、`run_periodic_mass_condition_uniform_p3_p40_n128_batch_1d.sh` | 一维均匀周期广义谱单例及固定 \(n=128,p=3,\ldots,40\) 批次；默认用 EPS/LAPACK、单 rank、严格残差并支持断点续跑 |
 | `work/run_periodic_mass_condition_shift_invert_batch_2d.sh` | 固定复跑完整 135 组合的 shift-and-invert 对照入口；写入独立结果/日志目录并快照旧 summary，不修改首批结果 |
 | `work/run_periodic_mass_condition_nonuniform_batch_2d.sh` | 以固定的两套不同非均匀周期 knot pattern 复用同一 135 组合；独立输出、可断点续跑，默认只生成计划 |
 | `work/run_periodic_mass_condition_uniform_high_p_n128_batch_2d.sh` | 固定均匀周期网格 \(128^2\)，顺序计算 \(p=8,\ldots,20\) 的13个广义谱 \(Mv=\lambda P_Mv\)；独立输出、可断点续跑，默认只生成计划 |
@@ -398,3 +407,11 @@ ctest --test-dir build --output-on-failure
   \(\kappa(P_M^{-1}M)\) 随 \(p\) 的折线图。说明页记录 \(p=25,26\) 的参考偏差、
   \(p=27,\ldots,38\) 的非正Ritz值、\(p=39,40\) 的度量数值不定和二维张量度量的
   条件数尺度；原有分批工作簿不被覆盖。
+- **2026-12-18 一维均匀周期高次数 EPS 批次**：新增一维周期质量谱驱动，把直接
+  组装的 \(M\) 与 \(P_M=T^TM_gT\) 转为 \(128\times128\) 顺序 AIJ 矩阵，并用
+  SLEPc EPS 求解 \(Mv=\lambda P_Mv\)。固定批次扫描 \(p=3,\ldots,40\)，默认使用
+  EPS/LAPACK、单 MPI rank、`tol=1e-10`，关闭 Ritz 稳定性提前停止；逐例结果、控制台
+  日志、manifest 和 summary 分目录保存，支持 dry-run、断点续跑与失败后继续。
+  小规模回归已通过；在 \(p=3,n=128\) 时一维条件数的平方与既有二维结果的相对差约
+  \(3.1\times10^{-15}\)，并抽查 \(p=24,30,40\) 均由 EPS 完成。该抽查只验证入口，
+  不替代用户将运行的完整38例批次，也不预先判断高次数结果的可靠区间。

@@ -32,6 +32,10 @@ add_executable(periodic_mass_condition_2d
   periodic_mass_condition_2d.cpp)
 target_link_libraries(periodic_mass_condition_2d PRIVATE lor_petsc)
 
+add_executable(periodic_mass_condition_1d
+  periodic_mass_condition_1d.cpp)
+target_link_libraries(periodic_mass_condition_1d PRIVATE lor_petsc)
+
 add_executable(greville_mass_preconditioner_test
   greville_mass_preconditioner_test.cpp)
 target_link_libraries(greville_mass_preconditioner_test PRIVATE lor_petsc)
@@ -74,6 +78,11 @@ target_link_libraries(fast_diagonalization_mpi_validation PRIVATE lor_petsc)
 enable_testing()
 add_test(NAME truncated_cholesky_1d COMMAND truncated_cholesky_1d_test)
 add_test(NAME periodic_bspline_1d COMMAND periodic_bspline_1d_test)
+add_test(NAME periodic_mass_condition_1d
+  COMMAND $<TARGET_FILE:periodic_mass_condition_1d>
+          -p 3 -n 8 -eps_type lapack -eps_tol 1e-10
+          -eigmin_eps_stability_stop false
+          -output ${CMAKE_CURRENT_BINARY_DIR}/periodic_mass_condition_1d.log)
 add_test(NAME periodic_mass_condition_2d
   COMMAND $<TARGET_FILE:periodic_mass_condition_2d>
           -spectral_target preconditioned -p 3 -n 8 -lx 2 -ly 1

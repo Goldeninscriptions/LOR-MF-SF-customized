@@ -11,7 +11,7 @@
 | 分类 | 当前解释 |
 |---|---|
 | 当前核心 | `run_eps_derivative_greville_condition_batch_2d.sh`、`run_derivative_mass_condition_batch_2d.sh`、`run_original_mass_condition_batch_2d.sh` 及其结果解析器；分别研究 \(P_K/K\)、混合导数质量近似、原始标量 \(P_M/M\) |
-| 当前周期谱支撑 | `run_periodic_mass_condition_2d.sh` 与均匀/确定性非均匀批次入口用完整二维 SLEPc EPS 研究周期 \(M,P_M,P_M^{-1}M\)；两批全量实验均已完成 |
+| 当前周期谱支撑 | 一维显式矩阵 EPS 高次数入口，以及 `run_periodic_mass_condition_2d.sh` 与均匀/确定性非均匀二维批次入口研究周期 \(M,P_M,P_M^{-1}M\)；一维新批次待用户运行 |
 | 支撑/对照 | 求解器、AMG/Jacobi、FD、K-FD、强扩展和内存脚本；用于解释核心预条件器的实际成本 |
 | 基线 | `lor_q1`、Greville/Demko Q1 LOR、高阶 K-GAMG/Jacobi |
 | 待定历史分支 | 所有 `trunc_chol*` 脚本和结果；保留以便复核，但当前不优先推进 |
@@ -37,6 +37,8 @@
 | `run_eps_greville_mass_on_mass_batch_2d.sh` | 变换低阶质量阵及其预条件高阶质量阵的顺序批次 | `p=3..7,n=4..1024`，每例依次计算 `cond(P_M)` 与 `cond(P_M^{-1}M_s)`；完整质量空间、断点续跑、共享互斥锁 |
 | `run_original_mass_condition_batch_2d.sh` | 原始 `(p,p)` 标量质量阵的新谱批次 | 与 `(M+K)u=b` 的 Dirichlet 自由度一致；完整二维 EPS 分别计算 `cond(M)`、`cond(P_m)` 与广义 `cond(P_m^{-1}M)`，默认只 dry-run |
 | `run_periodic_mass_condition_2d.sh` | 周期 `(p,p)` 标量质量谱单例 | 启动 MPI/SLEPc，接受 `m|pm|pminv_m`；标准最小值使用零位移 shift-and-invert，默认物理域为 \((0,2)\times(0,1)\) |
+| `run_periodic_mass_condition_1d.sh` | 一维均匀周期质量广义谱单例 | 直接组装一维 `M` 与 `P=T^T M_g T`，以单 rank SLEPc EPS 求 `pminv_m`；默认完整 LAPACK EPS 和严格残差 |
+| `run_periodic_mass_condition_uniform_p3_p40_n128_batch_1d.sh` | 一维均匀周期高次数批次 | 固定 `n=128,p=3..40` 的38个广义谱案例；独立结果树、dry-run、断点续跑、失败后继续和 TSV 汇总 |
 | `run_periodic_mass_condition_batch_2d.sh` | 周期标量质量二维大规模谱批次 | 默认沿用 `p=3..7,n=4..1024` 和三个 target，顺序执行、断点续跑、TSV 汇总；`n<=p` 记为 `unsupported`，汇总同时记录最小/最大值谱变换，默认只 dry-run |
 | `run_periodic_mass_condition_shift_invert_batch_2d.sh` | 周期 shift-and-invert 新旧后端对照复跑 | 固定完整 135 组合和独立输出树；冻结旧 summary、拒绝覆盖旧结果，复用通用批次的顺序执行与断点续跑，默认只 dry-run |
 | `run_periodic_mass_condition_nonuniform_batch_2d.sh` | 确定性非均匀周期二维批次 | 固定同一 135 组合；x/y 使用不同且与 `p` 无关的单调正弦 knot 映射，结果写入独立目录，默认只 dry-run |
@@ -96,14 +98,35 @@
 | 混合导数质量块 | `derivative_mass_condition_2d.cpp` | `run_derivative_mass_condition_batch_2d.sh` | exact/Greville 两类二维标准条件数 |
 | 标量 \(M,P_M,M/P_M\) | `greville_mass_condition_driver.cpp` | `run_original_mass_condition_batch_2d.sh` | 三组二维谱结果 |
 | 周期标量 \(M,P_M,M/P_M\) | `periodic_mass_condition_2d.cpp` | `run_periodic_mass_condition_batch_2d.sh`、`run_periodic_mass_condition_nonuniform_batch_2d.sh` | 均匀或确定性非均匀 knots 上完整二维 EPS 的两组标准谱与一组广义谱 |
+| 一维周期标量 \(M/P_M\) | `periodic_mass_condition_1d.cpp` | `run_periodic_mass_condition_uniform_p3_p40_n128_batch_1d.sh` | 均匀周期 `n=128,p=3..40` 上完整一维广义 EPS 谱 |
 
-三组脚本默认覆盖各自声明的 \(p,n\) 网格，逐案例顺序执行，支持断点续跑，并把失败、
+各组脚本默认覆盖各自声明的 \(p,n\) 网格，逐案例顺序执行，支持断点续跑，并把失败、
 未选择和成功分开记录。原始标量质量和混合导数质量脚本支持 `BATCH_DRY_RUN=1`；
 刚度脚本没有 dry-run，应先用 `DEGREES_LIST`、`SIZES_LIST` 和 `TARGETS_LIST` 缩小到
 单个案例。标准矩形采用 \((0,2)\times(0,1)\)，Dirichlet 版本只限制原始标量/解空间
 自由度，不删除导数空间行。
 
-周期批次不做 Dirichlet 消元，每方向有 `n` 个周期自由度，总自由度为 `n^2`。先预览：
+固定一维均匀周期 `n=128,p=3..40` 的新批次默认只预览38个命令：
+
+```bash
+./work/run_periodic_mass_condition_uniform_p3_p40_n128_batch_1d.sh
+```
+
+正式运行并允许个别高次数失败后继续：
+
+```bash
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_uniform_p3_p40_n128_batch_1d.sh
+```
+
+每个案例直接组装一维 \(M\) 与 \(P_M=T^TM_gT\)，再由 SLEPc EPS 求解
+\(Mv=\lambda P_Mv\)。默认 `EPS_TYPE=lapack`、`EPS_TOL=1e-10`、单 MPI rank，且
+关闭 Ritz 稳定性提前停止；可显式设 `EPS_TYPE=krylovschur` 作为后端对照。结果写入
+`work/results/periodic_mass_condition_uniform_p3_p40_n128_batch_1d/`，日志写入对应
+`work/logs/` 目录。`manifest.tsv` 固化设置，`summary.tsv` 区分 `success`、`failure`
+和 dry-run 的 `not_run`；重复正式命令会复用配置一致的成功日志。
+
+二维周期批次不做 Dirichlet 消元，每方向有 `n` 个周期自由度，总自由度为 `n^2`。先预览：
 
 ```bash
 P_LIST="3" N_LIST="8" BATCH_DRY_RUN=1 \

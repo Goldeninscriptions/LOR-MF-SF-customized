@@ -62,6 +62,7 @@ truncated-Cholesky 的源码、测试和历史脚本保留作为研究记录，�
 | `examples/derivative_mass_condition_2d.cpp` | 混合导数质量阵与 \(T^TM_gT\) 的二维谱实验 |
 | `examples/greville_mass_condition_driver.cpp` | 标量 \(M,P_M,M/P_M\) 的二维谱实验 |
 | `examples/periodic_mass_assembly_benchmark.cpp` | 直接周期质量在 1D/2D/3D 显式张量矩阵上的串行组装计时 |
+| `examples/periodic_mass_condition_1d.cpp` | 用一维显式周期 \(M,P_M\) 和 SLEPc EPS 计算广义 \(M/P_M\) 条件数 |
 | `examples/periodic_mass_condition_2d.cpp` | 用完整二维 SLEPc EPS 计算周期 \(M,P_M,M/P_M\) 条件数 |
 
 更完整的逐文件映射见各目录 README 和
@@ -72,7 +73,8 @@ truncated-Cholesky 的源码、测试和历史脚本保留作为研究记录，�
 - 2D/3D 单 patch、普通非有理 open-knot B-spline；
 - 一维最大连续周期 B-spline（简单 knot、\(E>p\)）及可供后续张量积使用的稀疏
   周期质量因子；
-- 二维周期标量质量的分布式张量 MatShell 与标准/广义 SLEPc EPS 谱批次；
+- 一维显式周期标量质量的广义 SLEPc EPS 高次数批次，以及二维周期标量质量的
+  分布式张量 MatShell 与标准/广义 SLEPc EPS 谱批次；
 - 各方向独立 knot vector 和单元数，direction 0/x-fast 编号；
 - p/h/k refinement、全边界 Dirichlet、非零仿射 lift；
 - MPI slab 高阶/LOR 组装、PETSc KSP、SLEPc EPS/SVD 和 L2 误差；
@@ -247,7 +249,28 @@ work/results/eps_original_mass_condition_batch_2d/p<P>/n<N>x<N>/*.log
 work/logs/eps_original_mass_condition_batch_2d/
 ```
 
-### 实验三：周期标量质量二维 EPS 批次
+### 实验三：周期标量质量一维高次数 EPS 批次
+
+固定均匀周期网格 `n=128`，扫描 `p=3,...,40`，只计算广义问题
+\(Mv=\lambda P_Mv\)。先预览38个任务：
+
+```bash
+./work/run_periodic_mass_condition_uniform_p3_p40_n128_batch_1d.sh
+```
+
+确认后正式运行；重复同一命令会跳过已有成功结果：
+
+```bash
+BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
+./work/run_periodic_mass_condition_uniform_p3_p40_n128_batch_1d.sh
+```
+
+该批次使用单 MPI rank，默认 `EPS_TYPE=lapack`、`EPS_TOL=1e-10`，关闭最小 Ritz
+稳定性提前停止。结果写入
+`work/results/periodic_mass_condition_uniform_p3_p40_n128_batch_1d/`，控制台日志写入
+对应的 `work/logs/` 目录；`summary.tsv` 会把失败点保留为 `failure`，不会生成伪条件数。
+
+### 实验四：周期标量质量二维 EPS 批次
 
 周期问题不做端点 Dirichlet 消元，每方向有 `n` 个自由度。先预览小案例：
 
