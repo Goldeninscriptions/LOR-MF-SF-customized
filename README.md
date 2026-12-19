@@ -270,6 +270,18 @@ BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
 `work/results/periodic_mass_condition_uniform_p3_p40_n128_batch_1d/`，控制台日志写入
 对应的 `work/logs/` 目录；`summary.tsv` 会把失败点保留为 `failure`，不会生成伪条件数。
 
+本批38例现已全部完成。生成包含条件数图、谱精度、稀疏度、时间、复现说明和原始
+数据的工作簿：
+
+```bash
+python3 work/create_periodic_mass_condition_uniform_p3_p40_n128_1d_excel.py
+```
+
+输出为
+`work/results/periodic_mass_condition_uniform_p3_p40_n128_batch_1d/periodic_mass_condition_uniform_p3_p40_n128_1d.xlsx`。
+工作簿原样保留 `p=39,40` 的异常记录，并另给出 `p=3..38` 趋势图；水平线3只是
+数值参考，不在结果表中作为已证明上界。
+
 ### 实验四：周期标量质量二维 EPS 批次
 
 周期问题不做端点 Dirichlet 消元，每方向有 `n` 个自由度。先预览小案例：

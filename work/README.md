@@ -11,7 +11,7 @@
 | 分类 | 当前解释 |
 |---|---|
 | 当前核心 | `run_eps_derivative_greville_condition_batch_2d.sh`、`run_derivative_mass_condition_batch_2d.sh`、`run_original_mass_condition_batch_2d.sh` 及其结果解析器；分别研究 \(P_K/K\)、混合导数质量近似、原始标量 \(P_M/M\) |
-| 当前周期谱支撑 | 一维显式矩阵 EPS 高次数入口，以及 `run_periodic_mass_condition_2d.sh` 与均匀/确定性非均匀二维批次入口研究周期 \(M,P_M,P_M^{-1}M\)；一维新批次待用户运行 |
+| 当前周期谱支撑 | 一维显式矩阵 EPS 高次数入口，以及 `run_periodic_mass_condition_2d.sh` 与均匀/确定性非均匀二维批次入口研究周期 \(M,P_M,P_M^{-1}M\)；一维38例批次已完成并生成工作簿 |
 | 支撑/对照 | 求解器、AMG/Jacobi、FD、K-FD、强扩展和内存脚本；用于解释核心预条件器的实际成本 |
 | 基线 | `lor_q1`、Greville/Demko Q1 LOR、高阶 K-GAMG/Jacobi |
 | 待定历史分支 | 所有 `trunc_chol*` 脚本和结果；保留以便复核，但当前不优先推进 |
@@ -48,6 +48,7 @@
 | `create_periodic_mass_condition_nonuniform_excel.py` | 非均匀周期谱工作簿生成器 | 校验固定135行网格和knot统计；输出条件数、谱精度、时间、稀疏度、均匀数值对比、全部原始数据及独立复现所需的非均匀规则与文件指纹，不写主观结论 |
 | `create_periodic_mass_condition_uniform_high_p_n128_excel.py` | 均匀周期高次数谱工作簿生成器 | 严格校验 `p=8..20` 的13个 `n=128,pminv_m` 成功结果；输出谱极值、条件数、精度、迭代、稀疏度、时间、复现信息和原始数据，不写主观结论 |
 | `create_periodic_mass_condition_uniform_p3_p24_n128_excel.py` | 均匀周期跨批合并工作簿生成器 | 合并 `p=3..7`、`p=8..20` 和延伸批次的 `p=21..24`，核对重叠点 `p=20`，输出 `p=3..24` 条件数折线图、数值表、来源和高次数瓶颈说明 |
+| `create_periodic_mass_condition_uniform_p3_p40_n128_1d_excel.py` | 一维均匀周期高次数工作簿生成器 | 校验38个 `n=128,p=3..40,pminv_m` EPS/LAPACK结果；输出条件数及参考线图、谱精度、稀疏度、时间、异常说明、复现指纹和原始数据 |
 | `run_derivative_greville_1d.sh` | 新 derivative-space Greville mass 一维单例 | 显式组装 `D,T,M_g,B,P,K_s`，可选 GHEP 与 CG 真残差，输出 CSV |
 | `run_derivative_greville_2d.sh` | 新 derivative-space Greville mass 二维单例 | 支持非正方形 `Ex,Ey` 与物理矩形 `Lx,Ly`；两套混合次数导数空间显式组装 |
 | `run_derivative_greville_1d_sweep.sh` | 新预条件器一维顺序扫描 | 默认 `p={2,3,4,6,8}`、`E={8,16,32,64,128}`，逐例释放后再运行下一例 |
@@ -125,6 +126,21 @@ BATCH_DRY_RUN=0 RESUME=1 CONTINUE_ON_ERROR=1 \
 `work/results/periodic_mass_condition_uniform_p3_p40_n128_batch_1d/`，日志写入对应
 `work/logs/` 目录。`manifest.tsv` 固化设置，`summary.tsv` 区分 `success`、`failure`
 和 dry-run 的 `not_run`；重复正式命令会复用配置一致的成功日志。
+
+该批次38例现已全部完成并记录为 `success`。生成格式化工作簿：
+
+```bash
+python3 work/create_periodic_mass_condition_uniform_p3_p40_n128_1d_excel.py
+```
+
+输出为：
+
+```text
+work/results/periodic_mass_condition_uniform_p3_p40_n128_batch_1d/periodic_mass_condition_uniform_p3_p40_n128_1d.xlsx
+```
+
+工作簿保留全部38行原始结果，并分别绘制全次数图和 `p=3..38` 趋势图；参考线3仅作
+数值对照。说明页原样记录 `p=39` 的 `λmin` 异常和 `p=40` 的 `λmax/κ` 跳升。
 
 二维周期批次不做 Dirichlet 消元，每方向有 `n` 个周期自由度，总自由度为 `n^2`。先预览：
 
